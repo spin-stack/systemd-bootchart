@@ -32,10 +32,9 @@ pressure cpu 1000 0
 pressure io 1000 500
 pressure memory 0 0
 process 1 0 systemd 5000000 0
-# udevd's second thread ran 7 ms and waited 1 ms
-process 74 1 systemd-udevd 1000000 2000000
+process 74 1 systemd-udevd 0 0
 mkdir -p "$proc/74/task/75"
-put 74/task/75/schedstat "7000000 1000000 1\n"
+put 74/task/75/schedstat "0 0 1\n"
 
 timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
 sampler=$!
@@ -43,7 +42,9 @@ sleep 0.15
 # a second of CPU stall in one 10 ms interval fills it; IO stalls some and full
 pressure cpu 1001000 0
 pressure io 1201000 1100500
+# udevd runs 2 ms and waits 2 ms, and its second thread runs 7 ms and waits 1 ms
 put 74/schedstat "2000000 2000000 2\n"
+put 74/task/75/schedstat "7000000 1000000 2\n"
 put 1/schedstat "6000000 0 2\n"
 wait $sampler
 

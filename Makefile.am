@@ -80,6 +80,7 @@ EXTRA_DIST = \
 	tests/before-proc \
 	tests/io-graphs \
 	tests/initcall \
+	tests/before-chart \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost
@@ -216,6 +217,7 @@ TESTS = \
 	tests/before-proc \
 	tests/io-graphs \
 	tests/initcall \
+	tests/before-chart \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost
