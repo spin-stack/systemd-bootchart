@@ -67,6 +67,11 @@
     the files in the <filename>bootchart.conf.d</filename>
     directories. These configuration files determine logging
     parameters and graph output.</para>
+
+    <para>A line or a value that cannot be parsed is ignored with a
+    warning, and the lines and files after it are still read. Files
+    in the <filename>bootchart.conf.d</filename> directories whose
+    names begin with a dot are not read.</para>
   </refsect1>
 
   <xi:include href="standard-conf.xml" xpointer="main-conf" />
