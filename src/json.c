@@ -9,10 +9,10 @@
 
 /*
  * The chart's numbers, beside the SVG, for a program to compare two boots by: the system's
- * counters at every sample, and every process's totals. Counters are written as the kernel
- * keeps them, cumulative, so a reader takes the differences it needs over the intervals it
- * chooses. Times are seconds on the chart's clock: since boot, or since the sampler started
- * with --rel.
+ * counters at every sample, and what every process did while the chart ran. The counters are
+ * written as the kernel keeps them, cumulative, so a reader takes the differences it needs over
+ * the intervals it chooses. Times are seconds on the chart's clock: since boot, or since the
+ * sampler started with --rel.
  *
  * "samples" holds one row per sample, oldest first, whose values "sample_columns" names:
  * the sample's time; /proc/schedstat's run and wait time summed over the CPUs, in ns;
