@@ -22,11 +22,21 @@ t() {
         fi
 }
 
-echo 1..4
+echo 1..5
 t ./systemd-bootchart -o "$d" -n 2 -r
 t ./systemd-bootchart -o "$d" -n 10 -r
 t ./systemd-bootchart -o "$d" -n 10 -r -p
-t ./systemd-bootchart -o "$d" -F -f 10 -n 10 -p -e --per-cpu
+t ./systemd-bootchart -o "$d" -F -f 10 -n 10 -p -e --per-cpu -r
+
+# Without -r the chart starts at the kernel's boot and grows with the
+# host's uptime: on a host up for days it never finishes. A CI runner
+# booted within the hour.
+uptime=`cut -d. -f1 /proc/uptime`
+if [ "$uptime" -lt 3600 ]; then
+        t ./systemd-bootchart -o "$d" -n 2
+else
+        echo "ok 5 # SKIP absolute times, the host has been up ${uptime}s"
+fi
 
 if [ $test_failures -ne 0 ]; then
         echo "# Failed $test_failures out of $test_runs tests"
