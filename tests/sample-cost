@@ -1,11 +1,13 @@
 #! /bin/sh
 # What a sample costs, per process it reads, on the host's own /proc (#16): the sampler's CPU from
-# the JSON, over its samples and the processes it charted. The ceiling is three times what CI's
-# runners measured (4.07 and 3.71 us, gcc and clang with ASan, about 340 processes): it catches a
-# sampler several times slower. Going back to opening each file on each sample costs a third more
-# under ASan, within the noise; tests/opens is what catches that.
+# the JSON, over its samples and the processes it charted. A sample also has a fixed cost, which
+# dominates with few processes, as in a build container: below 200 the figure is printed and the
+# test skipped. The ceiling is three times the most CI's runners measured (3.7 to 8.3 us, gcc and
+# clang with ASan, about 340 processes): it catches a sampler several times slower. Going back to
+# opening each file on each sample costs a third more under ASan, within the noise; tests/opens is
+# what catches that.
 set -e
-ceiling=${SAMPLE_COST_CEILING_US:-12}
+ceiling=${SAMPLE_COST_CEILING_US:-25}
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 ./systemd-bootchart -o "$d" -r -c -f 100 -n 100 >/dev/null
@@ -16,6 +18,9 @@ ceiling = float(sys.argv[2])
 samples, processes = len(chart["samples"]), len(chart["processes"])
 us = chart["sampler_cpu_ns"] / 1000.0 / samples / processes
 print("# %.2f us a process a sample: %d processes, %d samples, ceiling %.1f" % (us, processes, samples, ceiling))
+if processes < 200:
+    print("SKIP: %d processes, too few for the fixed cost of a sample to stop mattering" % processes)
+    sys.exit(77)
 if us > ceiling:
     print("not ok - a sample costs %.2f us a process, over %.1f" % (us, ceiling))
     sys.exit(1)
