@@ -119,5 +119,4 @@ particular kernel. CI runs them under ASan and UBSan with gcc and clang.
 
 ## License
 
-LGPL-2.1-or-later (`LICENSE.LGPL2.1`), as upstream. `src/siphash24.c` is in the public domain
-(CC0).
+LGPL-2.1-or-later (`LICENSE.LGPL2.1`), as upstream.
