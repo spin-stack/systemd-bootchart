@@ -33,7 +33,13 @@ process 63 1 systemd-user-se "/system.slice/systemd-user-sessions.service (delet
 # a name a JSON writer has to escape
 process 62 1 'say "hi"\\' /system.slice/systemd-journald.service 1000000 250000
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 100 -n 20
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 100 -n 20 &
+sampler=$!
+sleep 0.1
+# what the process does while the chart runs: 1 ms of CPU, 0.25 ms waiting and 4 KB read
+put 62/schedstat "2000000 500000 2\n"
+put 62/io "read_bytes: 8192\nwrite_bytes: 0\n"
+wait $sampler
 
 python3 - "$d"/out/*.json <<'PY'
 import json, sys

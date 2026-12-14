@@ -67,7 +67,6 @@ static const char * const colorwheel[12] = {
 
 static double idletime = -1.0;
 static int pfiltered = 0;
-static int first_counter = 0;
 static int pcount = 0;
 static int kcount = 0;
 static double psize = 0;
@@ -805,22 +804,12 @@ static struct ps_struct *get_next_ps(struct ps_struct *ps, struct ps_struct *ps_
         return NULL;
 }
 
-/* Whether the process started while the chart ran: it was not there at the first sample that saw
- * any process. Its CPU time is then all the chart's, and it started in the interval before the
- * sample that first saw it. */
-static bool ps_born_in_chart(const struct ps_struct *ps) {
-        return ps->first->sampledata->counter > first_counter;
-}
-
 static bool ps_filter(struct ps_struct *ps) {
-        const struct ps_sched_struct *seen = ps->first->next;
-        double ran;
-
         if (!arg_filter)
                 return false;
 
         /* no sample of its CPU time to draw */
-        if (!seen)
+        if (!ps->first->next)
                 return true;
 
         /* don't filter kthreadd */
@@ -830,8 +819,7 @@ static bool ps_filter(struct ps_struct *ps) {
         /* Drop what did not run while the chart did, idle kernel threads mostly. Whatever ran is
          * kept however briefly: in a boot of a few hundred milliseconds, a generator's 1 ms or an
          * executor's single sample is a part of it. */
-        ran = ps_born_in_chart(ps) ? ps->last->runtime : ps->last->runtime - seen->runtime;
-        return ran <= 0;
+        return ps_cpu_ns(ps) <= 0;
 }
 
 static void svg_do_initcall(FILE *of, struct list_sample_data *head, int count_only, double graph_start) {
@@ -937,7 +925,12 @@ static void svg_do_initcall(FILE *of, struct list_sample_data *head, int count_o
 
 /* The time the process spent runnable and waiting for a CPU, its schedstat run_delay, in seconds. */
 static double ps_wait(const struct ps_struct *ps) {
-        return (ps->last->waittime - ps->first->waittime) / 1000000000.0;
+        return ps_wait_ns(ps) / 1000000000.0;
+}
+
+/* The process's CPU time in the chart, in seconds. */
+static double ps_cpu(const struct ps_struct *ps) {
+        return ps_cpu_ns(ps) / 1000000000.0;
 }
 
 /* ", 1.2ms waiting", or nothing for a process that never waited */
@@ -992,10 +985,10 @@ static void svg_ps_bars(FILE *of,
 
                 /* leave some trace of what we actually filtered etc. */
                 fprintf(of, "<!-- %s [%i] ppid=%i runtime=%.03fms -->\n", enc_name, ps->pid,
-                        ps->ppid, to_ms(ps->total));
+                        ps->ppid, to_ms(ps_cpu(ps)));
 
                 starttime = ps->first->sampledata->sampletime;
-                if (ps_born_in_chart(ps))
+                if (ps->born_in_chart)
                         starttime -= interval / NSEC_PER_SEC;
 
                 if (!ps_filter(ps)) {
@@ -1043,7 +1036,7 @@ static void svg_ps_bars(FILE *of,
                          * long before the chart for one already running, which is not drawn. */
                         from = prev->sampledata->sampletime;
                         if (prev == ps->first) {
-                                if (!ps_born_in_chart(ps))
+                                if (!ps->born_in_chart)
                                         continue;
                                 from = starttime;
                         }
@@ -1099,12 +1092,12 @@ static void svg_ps_bars(FILE *of,
                         ps_to_graph(j) + 14.0,
                         escaped ? escaped : ps->name,
                         ps->pid);
-                if ((ps->last->runtime - ps->first->runtime) > 1000000000.0)
-                        fprintf(of, "%.03fs", (ps->last->runtime - ps->first->runtime) / 1000000000.0);
+                if (ps_cpu(ps) > 1.0)
+                        fprintf(of, "%.03fs", ps_cpu(ps));
                 else
-                        fprintf(of, "%.01fms", (ps->last->runtime - ps->first->runtime) / 1000000.0);
+                        fprintf(of, "%.01fms", to_ms(ps_cpu(ps)));
                 svg_wait_amount(of, ps_wait(ps));
-                svg_io_amounts(of, ", ", ps->last->read_bytes, ps->last->write_bytes);
+                svg_io_amounts(of, ", ", ps_read_bytes(ps), ps_write_bytes(ps));
                 fprintf(of, "</tspan> <![CDATA[%s]]></text>\n", strempty(ps_unit(ps)));
 
                 /* paint lines to the parent process */
@@ -1212,7 +1205,7 @@ static void svg_top_ten_cpu(FILE *of, struct ps_struct *ps_first) {
         ps = ps_first;
         while ((ps = get_next_ps(ps, ps_first))) {
                 for (n = 0; n < 10; n++) {
-                        if (ps->total <= top[n]->total)
+                        if (ps_cpu(ps) <= (top[n] == &emptyps ? 0.0 : ps_cpu(top[n])))
                                 continue;
                         /* cascade insert */
                         for (m = 9; m > n; m--)
@@ -1224,7 +1217,7 @@ static void svg_top_ten_cpu(FILE *of, struct ps_struct *ps_first) {
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top CPU consumers:</text>\n");
         for (n = 0; n < 10 && top[n] != &emptyps; n++) {
-                fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">%3.01fms", 20 + (n * 13), to_ms(top[n]->total));
+                fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">%3.01fms", 20 + (n * 13), to_ms(ps_cpu(top[n])));
                 svg_wait_amount(of, ps_wait(top[n]));
                 fprintf(of, " - <![CDATA[%s]]> [%d]</text>\n", top[n]->name, top[n]->pid);
         }
@@ -1257,10 +1250,10 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                                 continue;
                         units[n_units++].unit = unit;
                 }
-                units[n].total += ps->total;
+                units[n].total += ps_cpu(ps);
                 units[n].wait += ps_wait(ps);
-                units[n].read_bytes += ps->last->read_bytes;
-                units[n].write_bytes += ps->last->write_bytes;
+                units[n].read_bytes += ps_read_bytes(ps);
+                units[n].write_bytes += ps_write_bytes(ps);
                 units[n].processes++;
         }
 
@@ -1299,13 +1292,13 @@ static void svg_top_ten_io(FILE *of, struct ps_struct *ps_first) {
 
         ps = ps_first;
         while ((ps = get_next_ps(ps, ps_first))) {
-                uint64_t io = ps->last->read_bytes + ps->last->write_bytes;
+                uint64_t io = ps_read_bytes(ps) + ps_write_bytes(ps);
 
                 if (io == 0)
                         continue;
 
                 for (n = 0; n < (int) ELEMENTSOF(top); n++) {
-                        if (top[n] && io <= top[n]->last->read_bytes + top[n]->last->write_bytes)
+                        if (top[n] && io <= ps_read_bytes(top[n]) + ps_write_bytes(top[n]))
                                 continue;
                         for (m = ELEMENTSOF(top) - 1; m > n; m--)
                                 top[m] = top[m-1];
@@ -1317,7 +1310,7 @@ static void svg_top_ten_io(FILE *of, struct ps_struct *ps_first) {
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top disk I/O:</text>\n");
         for (n = 0; n < (int) ELEMENTSOF(top) && top[n]; n++) {
                 fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">", 20 + (n * 13));
-                svg_io_amounts(of, "", top[n]->last->read_bytes, top[n]->last->write_bytes);
+                svg_io_amounts(of, "", ps_read_bytes(top[n]), ps_write_bytes(top[n]));
                 fprintf(of, " - <![CDATA[%s]]> [%d]</text>\n", top[n]->name, top[n]->pid);
         }
 }
@@ -1380,13 +1373,6 @@ int svg_do(FILE *of,
         /* count initcall thread count first */
         svg_do_initcall(of, head, 1, graph_start);
         ksize = kcount ? ps_to_graph(kcount) + (arg_scale_y * 2) : 0;
-
-        /* the first sample that saw processes, which may be after the first: as PID 1, the
-         * sampler starts before /proc is mounted */
-        first_counter = INT_MAX;
-        while ((ps = get_next_ps(ps, ps_first)))
-                first_counter = MIN(first_counter, ps->first->sampledata->counter);
-        ps = ps_first;
 
         /* then count processes */
         while ((ps = get_next_ps(ps, ps_first))) {

@@ -104,8 +104,8 @@ struct ps_struct {
         struct ps_sched_struct *first;
         struct ps_sched_struct *last;
 
-        /* record human readable total cpu time */
-        double total;
+        /* it was not there at the first sample that saw any process */
+        bool born_in_chart;
 
         /* largest PSS size found */
         int pss_max;
