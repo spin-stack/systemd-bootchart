@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Fail when an area of the tree grows without a Grows: trailer that says why.
+
+usage: .github/growth BASE HEAD
+
+Compares the merge base of BASE and HEAD with HEAD, per area, and reads
+"Grows: <area> <code|tests> <lines> <why>" from every commit in between.
+
+A line is a non-blank line of a file git tracks and does not take for binary.
+Nothing the build generates is tracked, so nothing generated is counted.
+"""
+
+import fnmatch
+import re
+import subprocess
+import sys
+
+# First match wins. A tracked file that matches nothing fails the check, so a
+# new directory gets an area on purpose rather than falling into one.
+RULES = [
+    ("*.gitignore", "build", "code"),
+    ("src/Makefile", "build", "code"),
+    ("src/store.[ch]", "sampling", "code"),
+    ("src/svg.[ch]", "drawing", "code"),
+    ("src/json.[ch]", "drawing", "code"),
+    ("src/bootchart.conf", "config", "code"),
+    ("src/conf-*", "config", "code"),
+    ("src/hashmap.[ch]", "config", "code"),
+    ("src/hash-funcs.[ch]", "config", "code"),
+    ("src/set.h", "config", "code"),
+    ("src/strv.[ch]", "config", "code"),
+    ("src/siphash24.[ch]", "config", "code"),
+    ("src/mempool.[ch]", "config", "code"),
+    ("src/bootchart.[ch]", "main", "code"),
+    ("src/*", "util", "code"),
+    ("tests/*", "tests", "tests"),
+    ("man/*", "docs", "code"),
+    ("README.md", "docs", "code"),
+    ("LICENSE.*", "docs", "code"),
+    (".github/*", "ci", "code"),
+    ("Makefile.am", "build", "code"),
+    ("configure.ac", "build", "code"),
+    ("autogen.sh", "build", "code"),
+    ("m4/*", "build", "code"),
+    ("units/*", "build", "code"),
+]
+AREAS = sorted({(area, kind) for _, area, kind in RULES})
+FORM = "Grows: <area> <code|tests> <lines> <why>"
+TRAILER = re.compile(r"^grows:", re.IGNORECASE)
+
+
+def git(*args):
+    return subprocess.run(("git",) + args, check=True, capture_output=True,
+                          text=True).stdout
+
+
+def area_of(path):
+    for pattern, area, kind in RULES:
+        if fnmatch.fnmatchcase(path, pattern):
+            return (area, kind)
+    return None
+
+
+def lines(rev):
+    """Non-blank lines per area at rev, and the tracked paths no rule covers."""
+    counts = dict.fromkeys(AREAS, 0)
+    unmapped = [p for p in git("ls-tree", "-r", "-z", "--name-only", rev).split("\0")
+                if p and area_of(p) is None]
+    out = subprocess.run(["git", "grep", "-z", "-I", "-c", "-G", "-v", "-e",
+                          "^[[:space:]]*$", rev, "--"],
+                         capture_output=True, text=True)
+    if out.returncode not in (0, 1):
+        sys.exit(out.stderr)
+    for entry in out.stdout.splitlines():
+        path, count = entry.split("\0")
+        key = area_of(path[len(rev) + 1:])
+        if key:
+            counts[key] += int(count)
+    return counts, unmapped
+
+
+def allowances(base, head):
+    """Lines each area may grow by, and the Grows: lines that do not parse."""
+    allowed = dict.fromkeys(AREAS, 0)
+    errors = []
+    log = git("log", "--format=%h%x00%B%x01", f"{base}..{head}")
+    for record in log.split("\x01"):
+        if "\0" not in record:
+            continue
+        commit, message = record.strip("\n").split("\0", 1)
+        for line in message.splitlines():
+            if not TRAILER.match(line):
+                continue
+            problem = parse(line)
+            if isinstance(problem, str):
+                errors.append(f"{commit}: {line.strip()!r}: {problem}")
+            else:
+                key, n = problem
+                allowed[key] += n
+    return allowed, errors
+
+
+def parse(line):
+    fields = line.split(None, 4)
+    if fields[0] != "Grows:":
+        return "the key is spelled 'Grows:', followed by a space"
+    if len(fields) < 5:
+        return f"expected {FORM}"
+    _, area, kind, n, _why = fields
+    if (area, kind) not in AREAS:
+        known = ", ".join(f"{a} {k}" for a, k in AREAS)
+        return f"no area '{area} {kind}'; the areas are: {known}"
+    if not re.fullmatch(r"[1-9][0-9]*", n):
+        return f"<lines> is a positive whole number, not '{n}'"
+    return (area, kind), int(n)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__.split("\n\n")[1])
+    base = git("merge-base", sys.argv[1], sys.argv[2]).strip()
+    head = git("rev-parse", sys.argv[2]).strip()
+    before, _ = lines(base)
+    after, unmapped = lines(head)
+    allowed, errors = allowances(base, head)
+
+    print(f"Lines per area, {base[:12]} (merge base) to {head[:12]}:")
+    print(f"  {'area':<10}{'kind':<7}{'base':>7}{'head':>7}{'change':>8}{'allowed':>9}")
+    for key in AREAS:
+        change = after[key] - before[key]
+        if change or allowed[key]:
+            print(f"  {key[0]:<10}{key[1]:<7}{before[key]:>7}{after[key]:>7}"
+                  f"{change:>+8}{allowed[key]:>9}")
+
+    failures = [f"{p}: no area for this path; give it one in RULES in .github/growth"
+                for p in unmapped]
+    failures += [f"malformed trailer in {e}" for e in errors]
+    for key in AREAS:
+        change = after[key] - before[key]
+        if change > allowed[key]:
+            area, kind = key
+            had = f", and the trailers allow {allowed[key]}" if allowed[key] else ""
+            failures.append(
+                f"{area} {kind} grew by {change} lines{had}. If it must, say why in a "
+                f"commit of this branch with the trailer:\n"
+                f"    Grows: {area} {kind} {change} <why>")
+    if failures:
+        print()
+        for f in failures:
+            print(f"FAIL {f}")
+        sys.exit(1)
+    print("\nNo area grew past what its trailers allow.")
+
+
+if __name__ == "__main__":
+    main()
