@@ -106,7 +106,7 @@ static void signal_handler(int sig) {
 #define BOOTCHART_MAX (16*1024*1024)
 
 static void parse_conf(void) {
-        char *init = NULL, *output = NULL;
+        _cleanup_free_ char *init = NULL, *output = NULL;
         const ConfigTableItem items[] = {
                 { "Bootchart", "Samples",          config_parse_int,    0, &arg_samples_len },
                 { "Bootchart", "Frequency",        config_parse_double, 0, &arg_hz          },
@@ -265,11 +265,6 @@ static int parse_argv(int argc, char *argv[]) {
                         assert_not_reached("Unhandled option code.");
                 }
 
-        if (arg_hz <= 0) {
-                log_error("Frequency needs to be > 0");
-                return -EINVAL;
-        }
-
         return 1;
 }
 
@@ -394,6 +389,17 @@ int main(int argc, char *argv[]) {
                 /* The sampler was exec'd as the kernel's init and would be charted as "init",
                  * beside the systemd it forked from. */
                 (void) prctl(PR_SET_NAME, "bootchart");
+        }
+
+        /* Checked after init was exec'd: as init, a setting that cannot be charted costs the
+         * chart, not the boot. */
+        if (arg_hz <= 0) {
+                log_error("Frequency needs to be > 0");
+                return EXIT_FAILURE;
+        }
+        if (arg_samples_len <= 0) {
+                log_error("Samples needs to be > 0");
+                return EXIT_FAILURE;
         }
 
         /* The sampler keeps each process's files open from one sample to the next, as many as
