@@ -1,8 +1,9 @@
 #! /bin/sh
 # What a sample costs, per process it reads, on the host's own /proc (#16): the sampler's CPU from
-# the JSON, over its samples and the processes it charted. The ceiling is three times what a CI
-# runner measured (4.07 and 3.71 us, gcc and clang with ASan, about 340 processes): it catches a sampler several times slower. Going back to opening each file on
-# each sample costs a third more under ASan, within the noise; tests/opens is what catches that.
+# the JSON, over its samples and the processes it charted. The ceiling is three times what CI's
+# runners measured (4.07 and 3.71 us, gcc and clang with ASan, about 340 processes): it catches a
+# sampler several times slower. Going back to opening each file on each sample costs a third more
+# under ASan, within the noise; tests/opens is what catches that.
 set -e
 ceiling=${SAMPLE_COST_CEILING_US:-12}
 d=$(mktemp -d)
