@@ -41,8 +41,13 @@ timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 100 -n 50 &
 sampler=$!
 sleep 0.1
 # an executor that starts while the chart runs and exits still named after its descriptor
+# whole, as a process appears: a sample between its files would name it before its exe link exists
+real=$proc
+proc=$d/staging
 process 73 1 9 "0::/system.slice/systemd-user-sessions.service\n" 1000000
 ln -s /usr/lib/systemd/systemd-executor "$proc/73/exe"
+mv "$proc/73" "$real/73"
+proc=$real
 sleep 0.1
 put 62/comm "systemd-journal\n"
 put 62/cgroup "0::/system.slice/systemd-journald.service\n"

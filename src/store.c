@@ -240,20 +240,30 @@ static const struct ps_sched_struct *ps_counted_from(const struct ps_struct *ps)
         return ps->born_in_chart || !ps->first->next ? ps->first : ps->first->next;
 }
 
+/* A process's counters sum its live threads, so one that loses a thread can count less than when
+ * the chart first read it; it then did nothing the chart can tell, not less than nothing. */
+static double since(double last, double from) {
+        return last > from ? last - from : 0;
+}
+
 double ps_cpu_ns(const struct ps_struct *ps) {
-        return ps->last->runtime - ps_counted_from(ps)->runtime;
+        return since(ps->last->runtime, ps_counted_from(ps)->runtime);
 }
 
 double ps_wait_ns(const struct ps_struct *ps) {
-        return ps->last->waittime - ps_counted_from(ps)->waittime;
+        return since(ps->last->waittime, ps_counted_from(ps)->waittime);
 }
 
 uint64_t ps_read_bytes(const struct ps_struct *ps) {
-        return ps->last->read_bytes - ps_counted_from(ps)->read_bytes;
+        uint64_t last = ps->last->read_bytes, from = ps_counted_from(ps)->read_bytes;
+
+        return last > from ? last - from : 0;
 }
 
 uint64_t ps_write_bytes(const struct ps_struct *ps) {
-        return ps->last->write_bytes - ps_counted_from(ps)->write_bytes;
+        uint64_t last = ps->last->write_bytes, from = ps_counted_from(ps)->write_bytes;
+
+        return last > from ? last - from : 0;
 }
 
 static void garbage_collect_dead_processes(struct ps_struct *ps_first) {
