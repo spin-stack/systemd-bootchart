@@ -108,7 +108,6 @@ static void svg_header(FILE *of, struct list_sample_data *head, double graph_sta
         fprintf(of, "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" ");
         fprintf(of, "\"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n");
 
-        //fprintf(of, "<g transform=\"translate(10,%d)\">\n", 1000 + 150 + (pcount * 20));
         fprintf(of, "<svg width=\"%.0fpx\" height=\"%.0fpx\" version=\"1.1\" ", w, h);
         fprintf(of, "xmlns=\"http://www.w3.org/2000/svg\">\n\n");
 
@@ -152,7 +151,6 @@ static void svg_header(FILE *of, struct list_sample_data *head, double graph_sta
         fprintf(of, "      rect.box   { fill: rgb(240,240,240); stroke: rgb(192,192,192); }\n");
         fprintf(of, "      rect.clrw  { stroke-width: 0; fill-opacity: 0.7;}\n");
         fprintf(of, "      line       { stroke: rgb(64,64,64); stroke-width: 1; }\n");
-        fprintf(of, "//    line.sec1  { }\n");
         fprintf(of, "      line.sec5  { stroke-width: 2; }\n");
         fprintf(of, "      line.sec01 { stroke: rgb(224,224,224); stroke-width: 1; }\n");
         fprintf(of, "      line.dot   { stroke-dasharray: 2 4; }\n");
@@ -382,8 +380,6 @@ static void svg_pss_graph(FILE *of,
                 ps = ps_first;
                 while (ps->next_ps) {
                         ps = ps->next_ps;
-                        if (!ps)
-                                continue;
                         ps->sample = ps->first;
                         while (ps->sample->next) {
                                 ps->sample = ps->sample->next;
@@ -416,8 +412,6 @@ static void svg_pss_graph(FILE *of,
                 ps = ps_first;
                 while (ps->next_ps) {
                         ps = ps->next_ps;
-                        if (!ps)
-                                continue;
                         ps->sample = ps->first;
                         while (ps->sample->next) {
                                 ps->sample = ps->sample->next;
@@ -471,8 +465,6 @@ static void svg_pss_graph(FILE *of,
                 ps = ps_first->next_ps;
                 while (ps->next_ps) {
                         ps = ps->next_ps;
-                        if (!ps)
-                                continue;
 
                         ps->sample = ps->first;
                         while (ps->sample->next) {
@@ -502,8 +494,6 @@ static void svg_pss_graph(FILE *of,
                 while (ps->next_ps) {
                         prev_sample = ps->sample;
                         ps = ps->next_ps;
-                        if (!ps)
-                                continue;
                         ps->sample = ps->first;
                         while (ps->sample->next) {
                                 prev_sample = ps->sample;
@@ -551,8 +541,6 @@ static void svg_pss_graph(FILE *of,
         while (ps->next_ps) {
                 _cleanup_free_ char *enc_name = NULL;
                 ps = ps->next_ps;
-                if (!ps)
-                        continue;
 
                 enc_name = xml_comment_encode(ps->name);
                 if (!enc_name)
@@ -801,7 +789,6 @@ static struct ps_struct *get_next_ps(struct ps_struct *ps, struct ps_struct *ps_
                         return ps;
         }
 
-        return NULL;
 }
 
 static bool ps_filter(struct ps_struct *ps) {
@@ -971,7 +958,6 @@ static void svg_ps_bars(FILE *of,
                 _cleanup_free_ char *enc_name = NULL, *escaped = NULL;
                 double endtime;
                 double starttime;
-                int t;
 
                 if (!utf8_is_printable(ps->name, strlen(ps->name)))
                         escaped = utf8_escape_non_printable(ps->name);
@@ -1018,7 +1004,6 @@ static void svg_ps_bars(FILE *of,
 
                 /* paint cpu load over these */
                 ps->sample = ps->first;
-                t = 1;
                 while (ps->sample->next) {
                         double rt, prt;
                         double wt, wrt;
@@ -1073,7 +1058,6 @@ static void svg_ps_bars(FILE *of,
                                 ps_to_graph(j + (1.0 - prt)),
                                 time_to_graph(ps->sample->sampledata->sampletime - from),
                                 ps_to_graph(prt));
-                        t++;
                 }
 
                 /* determine where to display the process name */
@@ -1132,8 +1116,6 @@ static void svg_ps_bars(FILE *of,
                 if (ps->pid == pid)
                         break;
         }
-        if (!ps)
-                ps = ps_first;
 
         /* need to know last node first */
         ps->sample = ps->first;
