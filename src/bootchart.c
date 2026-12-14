@@ -106,7 +106,7 @@ static void signal_handler(int sig) {
 #define BOOTCHART_MAX (16*1024*1024)
 
 static void parse_conf(void) {
-        char *init = NULL, *output = NULL;
+        _cleanup_free_ char *init = NULL, *output = NULL;
         const ConfigTableItem items[] = {
                 { "Bootchart", "Samples",          config_parse_int,    0, &arg_samples_len },
                 { "Bootchart", "Frequency",        config_parse_double, 0, &arg_hz          },
