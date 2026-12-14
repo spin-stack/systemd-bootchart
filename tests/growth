@@ -63,4 +63,11 @@ expect 1 "the key is spelled 'Grows:'"
 branch; mkdir new; printf 'x\n' > new/file; commit
 expect 1 'new/file: no area for this path'
 
+branch; printf 'a\0\nb\nc\n' > src/logo.bin; commit
+expect 0 'No area grew'
+
+# a branch is measured from where it left main: main shrinking since is not the branch growing
+branch; git checkout -q main; sed -i 1,5d src/svg.c; git commit -qam 'main shrinks'
+expect 0 'No area grew'
+
 exit $fail

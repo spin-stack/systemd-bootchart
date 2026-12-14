@@ -18,7 +18,7 @@ jobs:
 
     - name: No area grows without a Grows trailer that says why
       env:
-        BASE: ${{ github.event.pull_request.base.sha }}
+        BASE: origin/${{ github.base_ref }}
       run: .github/growth "$BASE" HEAD
 
   unit-test:
