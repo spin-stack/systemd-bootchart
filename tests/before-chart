@@ -3,6 +3,8 @@
 # kworker can hold 85 ms of CPU from before PID 1. The chart draws what each process did while it
 # ran, and the process's label, the top lists and the JSON say the same amounts: here 1 ms of CPU,
 # 2 ms waiting and 3 MB read, not what the counters held when the chart first saw the process.
+# A schedstat that reads nothing for a few samples, as a sample between a write's truncation and
+# its text finds it, does not make the process a new one, born in the chart with all it ran.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -34,6 +36,8 @@ sampler=$!
 sleep 0.15
 # io before schedstat: the sampler reads io in the sample that sees the process ran
 put 1/io "read_bytes: 53000000\nwrite_bytes: 0\n"
+: > "$proc/1/schedstat"
+sleep 0.05
 put 1/schedstat "86000000 42000000 11\n"
 rm -r "$proc/2/task/3"
 wait $sampler
