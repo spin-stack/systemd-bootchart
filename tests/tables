@@ -1,0 +1,89 @@
+#! /bin/sh
+# The four tables beside the header answer who used the most CPU, by process and by unit, who
+# read and wrote the most, and who held the most memory. Each lists up to ten, the largest first,
+# of what used what it ranks while the chart ran: a process or a unit that used none is not one
+# of them, and of two that used as much the one drawn first is listed first (#37).
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc" "$d/out"
+
+put() {
+        printf "$2" > "$proc/$1"
+}
+
+process() { # pid comm unit runtime-ns read-bytes write-bytes pss-kb
+        mkdir -p "$proc/$1/task"
+        put "$1/comm" "$2\n"
+        put "$1/stat" "$1 ($2) S 1 0 0\n"
+        put "$1/cgroup" "0::/system.slice/$3\n"
+        put "$1/cmdline" ""
+        # io before schedstat: the sampler reads io in the sample that sees the process ran
+        put "$1/io" "read_bytes: $5\nwrite_bytes: $6\n"
+        put "$1/smaps_rollup" "Pss: $7 kB\n"
+        put "$1/schedstat" "$4 0 1\n"
+}
+
+put vmstat "pgpgin 0\npgpgout 0\n"
+put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n"
+process 1 systemd init.scope 0 0 0 0
+# eleven that start idle, and one that stays so
+for i in $(seq 1 11); do
+        process $((100 + i)) p$i u$i.service 0 0 0 0
+done
+process 200 idle idle.service 0 0 0 0
+
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -p -f 100 -n 30 &
+sampler=$!
+sleep 0.1
+# p1..p10 run i ms and read 12-i MB, and p11 runs 11 ms and reads 3.5 MB: tenth for disk I/O,
+# after nine that read more. p2 runs as long as p3, and p10 writes 20 MB. p9, p10 and p11 are
+# all in u9.service, so nine units ran. The odd ones hold ((7i mod 11) + 1) MB, the even ones
+# nothing.
+for i in $(seq 1 11); do
+        cpu=$((i * 1000000)) read=$(((12 - i) * 1000000)) written=0 pss=0 unit=u$i.service
+        [ $i -eq 2 ] && cpu=3000000
+        [ $i -eq 10 ] && written=20000000
+        [ $i -eq 11 ] && read=3500000
+        [ $i -gt 9 ] && unit=u9.service
+        [ $((i % 2)) -eq 1 ] && pss=$(((7 * i % 11 + 1) * 1000))
+        process $((100 + i)) p$i $unit $cpu $read $written $pss
+done
+wait $sampler
+
+python3 - "$d"/out/*.svg <<'PY'
+import re, sys
+svg = open(sys.argv[1]).read()
+def table(heading):
+    group = re.search(r'<g transform="translate\([0-9]+,200\)">\n<text class="t2" x="20" y="0">%s:</text>\n(.*?)</g>' % heading, svg, re.S)
+    if not group:
+        return None
+    rows = re.findall(r'<text class="t3" x="20" y="([0-9]+)">(.*)</text>', group.group(1))
+    ys = [0] + [int(y) for y, _ in rows]
+    if any(b - a < 12 for a, b in zip(ys, ys[1:])):
+        return ["rows at y=%s, closer than a 10px line" % ys[1:]]
+    return [re.sub(r'<!\[CDATA\[(.*?)\]\]>', r'\1', row) for _, row in rows]
+expected = {
+    "Top CPU consumers": ["%d.0ms - p%d [%d]" % (i, i, 100 + i) for i in (11, 10, 9, 8, 7, 6, 5, 4)] +
+                         ["3.0ms - p2 [102]", "3.0ms - p3 [103]"],
+    "Top CPU consumers by unit": ["30.0ms, 8.5MB read, 20.0MB written - u9.service (3 processes)"] +
+                                 ["%d.0ms, %d.0MB read - u%d.service (1 process)" % (i, 12 - i, i)
+                                  for i in (8, 7, 6, 5, 4)] +
+                                 ["3.0ms, 10.0MB read - u2.service (1 process)",
+                                  "3.0ms, 9.0MB read - u3.service (1 process)",
+                                  "1.0ms, 11.0MB read - u1.service (1 process)"],
+    "Top disk I/O": ["2.0MB read, 20.0MB written - p10 [110]"] +
+                    ["%d.0MB read - p%d [%d]" % (12 - i, i, 100 + i) for i in range(1, 9)] +
+                    ["3.5MB read - p11 [111]"],
+    "Top PSS consumers": ["%dK - p%d [%d]" % ((7 * i % 11 + 1) * 1000, i, 100 + i)
+                          for i in (3, 9, 1, 7, 5, 11)],
+}
+fail = False
+for heading, rows in expected.items():
+    got = table(heading)
+    if got != rows:
+        print("not ok - %s lists\n  %s\nnot\n  %s" % (heading, "\n  ".join(got or ["nothing"]), "\n  ".join(rows)))
+        fail = True
+sys.exit(1 if fail else 0)
+PY

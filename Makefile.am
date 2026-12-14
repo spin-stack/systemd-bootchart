@@ -86,6 +86,7 @@ EXTRA_DIST = \
 	tests/fd-limit \
 	tests/sample-cost \
 	tests/growth \
+	tests/tables \
 	.github/growth
 
 MANPAGES = man/bootchart.conf.5 man/systemd-bootchart.1
@@ -225,7 +226,8 @@ TESTS = \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost \
-	tests/growth
+	tests/growth \
+	tests/tables
 
 substitutions = \
 	'|rootlibexecdir=$(rootlibexecdir)|'
