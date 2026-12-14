@@ -1,6 +1,7 @@
 #! /bin/sh
 # Two boots are compared by numbers, not by eye: the sampler writes the chart's numbers as JSON
-# beside the SVG, and a program reads them back.
+# beside the SVG, and a program reads them back, every field as the fixture set it and as the
+# SVG of the same run says it.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -22,55 +23,69 @@ process() { # pid ppid comm cgroup runtime-ns waittime-ns
 }
 
 put vmstat "pgpgin 10\npgpgout 20\n"
-put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n"
-put pressure/cpu "some avg10=0.00 avg60=0.00 avg300=0.00 total=500\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\ncpu1 0 0 0 0 0 0 3000 4000 3\n"
+pressure() { # resource some-total-us full-total-us
+        put "pressure/$1" "some avg10=0.00 avg60=0.00 avg300=0.00 total=$2\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=$3\n"
+}
+pressure cpu 500 50
+pressure io 300 30
+pressure memory 200 20
 process 1 0 systemd /init.scope 5000000 0
 # a kernel thread read before systemd mounted a cgroup hierarchy, when the kernel lists none
 process 2 0 kthreadd / 0 0
 put 2/cgroup ""
 # a unit whose cgroup was removed before its process was read
 process 63 1 systemd-user-se "/system.slice/systemd-user-sessions.service (deleted)" 1000000 0
-# a name a JSON writer has to escape
+# names a JSON writer has to escape
 process 62 1 'say "hi"\\' /system.slice/systemd-journald.service 1000000 250000
+process 64 1 'tab\there' /init.scope 1000000 0
+put 62/smaps_rollup "Pss: 3000 kB\n"
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 100 -n 20 &
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -p -f 100 -n 20 &
 sampler=$!
 sleep 0.1
-# what the process does while the chart runs: 1 ms of CPU, 0.25 ms waiting and 4 KB read
+# what the process does while the chart runs: 1 ms of CPU, 0.25 ms waiting, 4 KB read, 1 KB written
 # io before schedstat: the sampler reads io in the sample that sees the process ran
-put 62/io "read_bytes: 8192\nwrite_bytes: 0\n"
+put 62/io "read_bytes: 8192\nwrite_bytes: 1024\n"
 put 62/schedstat "2000000 500000 2\n"
 wait $sampler
 
-python3 - "$d"/out/*.json <<'PY'
-import json, sys
+python3 - "$d"/out/*.json "$d"/out/*.svg <<'PY'
+import json, re, sys
 chart = json.load(open(sys.argv[1]))
+svg = open(sys.argv[2]).read()
 errors = []
 def check(ok, what):
     if not ok:
         errors.append(what)
+def svg_says(pattern):
+    return float(re.search(pattern, svg).group(1))
+for key, value in {"version": 1, "hz": 100, "interval": 0.01, "relative": True, "cpus": 2,
+                   "overrun": svg_says(r"dropped ([0-9]+) samples")}.items():
+    check(chart.get(key) == value, "%s is %r, not %r" % (key, chart.get(key), value))
+check(abs(chart["sampler_cpu_ns"] / 1e6 - svg_says(r">Sampler: ([0-9.]+)ms of CPU")) <= 0.0501,
+      "sampler_cpu_ns %r is not the header's" % chart["sampler_cpu_ns"])
 cols = chart["sample_columns"]
-check(cols[:3] == ["time", "cpu_run_ns", "cpu_wait_ns"], "sample columns start with time, run and wait")
+rows = [dict(zip(cols, row)) for row in chart["samples"]]
 check(all(len(row) == len(cols) for row in chart["samples"]), "every sample row has every column")
-check(len(chart["samples"]) >= 10, "a row for each of the samples taken")
-times = [row[0] for row in chart["samples"]]
-check(times == sorted(times), "samples are oldest first")
-last = dict(zip(cols, chart["samples"][-1]))
-check(last["cpu_run_ns"] == 1000 and last["pgpgin_kb"] == 10 and last["cpu_some_us"] == 500,
-      "the counters as /proc/schedstat, vmstat and pressure have them: %s" % last)
+check(len(rows) == svg_says(r"recorded ([0-9]+) total"), "a row for each of the %d samples" % len(rows))
+times = [row["time"] for row in rows]
+check(times == sorted(times) and 0 <= times[0] < 1, "samples are oldest first, on the chart's clock: %s" % times[:3])
+want = {"time": times[-1], "cpu_run_ns": 4000, "cpu_wait_ns": 6000, "pgpgin_kb": 10, "pgpgout_kb": 20,
+        "cpu_some_us": 500, "cpu_full_us": 50, "io_some_us": 300, "io_full_us": 30,
+        "memory_some_us": 200, "memory_full_us": 20}
+check(rows[-1] == want, "the counters as /proc has them, summed over the CPUs:\n  %s\nnot\n  %s" % (rows[-1], want))
 ps = {p["pid"]: p for p in chart["processes"]}
-j = ps.get(62, {})
-check(j.get("name") == 'say "hi"\\', "the name read back: %r" % j.get("name"))
-check(j.get("unit") == "systemd-journald.service", "the unit: %r" % j.get("unit"))
-check(j.get("cgroup") == "/system.slice/systemd-journald.service", "the cgroup: %r" % j.get("cgroup"))
-check(j.get("cpu_ns") == 1000000 and j.get("wait_ns") == 250000, "cpu and wait: %r" % j)
-check(j.get("read_bytes") == 4096, "read_bytes: %r" % j.get("read_bytes"))
-check(0 <= j.get("first_seen", -1) <= j.get("last_seen", -2), "first_seen before last_seen: %r" % j)
-k = ps.get(2, {})
-check(k.get("cgroup") == "/" and k.get("unit") == "/", "a kernel thread is in the root cgroup: %r" % k)
-u = ps.get(63, {})
-check(u.get("unit") == "systemd-user-sessions.service", "a removed cgroup's unit: %r" % u.get("unit"))
-check(chart["hz"] == 100 and chart["relative"] is True, "the settings: %r" % chart)
+check(len(ps) == svg_says(r"([0-9]+) processes,"), "a process for each the header counts")
+for pid, fields in {
+        62: {"ppid": 1, "name": 'say "hi"\\', "cgroup": "/system.slice/systemd-journald.service",
+             "unit": "systemd-journald.service", "first_seen": times[0], "last_seen": times[-1],
+             "cpu_ns": 1000000, "wait_ns": 250000, "read_bytes": 4096, "write_bytes": 1024, "pss_max_kb": 3000},
+        64: {"name": "tab\there", "unit": "init.scope", "cpu_ns": 0, "pss_max_kb": 0},
+        2: {"cgroup": "/", "unit": "/"},
+        63: {"unit": "systemd-user-sessions.service"}}.items():
+    got = {key: ps.get(pid, {}).get(key) for key in fields}
+    check(got == fields, "process %d:\n  %s\nnot\n  %s" % (pid, got, fields))
 for e in errors:
     print("not ok - " + e)
 sys.exit(1 if errors else 0)
