@@ -136,44 +136,28 @@ libutils_la_SOURCES = \
 	src/formats-util.h \
 	src/fs-util.c \
 	src/fs-util.h \
-	src/hash-funcs.c \
-	src/hash-funcs.h \
-	src/hashmap.c \
-	src/hashmap.h \
 	src/io-util.c \
 	src/io-util.h \
 	src/list.h \
 	src/log.c \
 	src/log.h \
 	src/macro.h \
-	src/mempool.c \
-	src/mempool.h \
 	src/missing.h \
 	src/parse-util.c \
 	src/parse-util.h \
 	src/path-util.c \
 	src/path-util.h \
-	src/process-util.c \
-	src/process-util.h \
-	src/random-util.c \
-	src/random-util.h \
 	src/_sd-common.h \
 	src/sd-messages.h \
-	src/set.h \
-	src/siphash24.c \
-	src/siphash24.h \
 	src/stdio-util.h \
 	src/string-util.c \
 	src/string-util.h \
-	src/strv.c \
-	src/strv.h \
 	src/strxcpyx.c \
 	src/strxcpyx.h \
 	src/terminal-util.c \
 	src/terminal-util.h \
 	src/time-util.c \
 	src/time-util.h \
-	src/unaligned.h \
 	src/utf8.c \
 	src/utf8.h \
 	src/util.c \
