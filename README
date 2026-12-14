@@ -2,3 +2,22 @@ For systemd-bootchart, several proc debug interfaces are required in the kernel 
   CONFIG_SCHEDSTATS
 below is optional, for additional info:
   CONFIG_SCHED_DEBUG
+
+Static binaries
+
+Each release has systemd-bootchart-linux-amd64 and -arm64, statically linked, and their
+SHA256SUMS: they run on any Linux, whatever its libc, with nothing to build. They read their
+configuration at /etc/systemd/bootchart.conf and exec /usr/lib/systemd/systemd as init; for other
+paths, build from source.
+
+  curl -LO https://github.com/spin-stack/systemd-bootchart/releases/download/<tag>/systemd-bootchart-linux-amd64
+  curl -LO https://github.com/spin-stack/systemd-bootchart/releases/download/<tag>/SHA256SUMS
+  sha256sum --ignore-missing -c SHA256SUMS
+
+To try a pull request or a commit of main before a release, take the binary its Release run built:
+
+  gh run download --repo spin-stack/systemd-bootchart <run id> -n systemd-bootchart-linux-amd64
+
+or download it from the run's page, under Artifacts. To chart a running system without a reboot:
+
+  sudo ./systemd-bootchart-linux-amd64 -r -c -f 50 -n 500 -o .
