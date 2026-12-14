@@ -177,8 +177,8 @@ static int parse_line(const char* unit,
                 assert(k > 0);
 
                 if (l[k-1] != ']') {
-                        log_syntax(unit, LOG_ERR, filename, line, 0, "Invalid section header '%s'", l);
-                        return -EBADMSG;
+                        log_syntax(unit, LOG_ERR, filename, line, 0, "Invalid section header '%s', ignoring.", l);
+                        return 0;
                 }
 
                 n = strndup(l+1, k-2);
@@ -214,8 +214,8 @@ static int parse_line(const char* unit,
 
         e = strchr(l, '=');
         if (!e) {
-                log_syntax(unit, LOG_WARNING, filename, line, 0, "Missing '='.");
-                return -EINVAL;
+                log_syntax(unit, LOG_WARNING, filename, line, 0, "Missing '=', ignoring.");
+                return 0;
         }
 
         *e = 0;
