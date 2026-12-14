@@ -3,9 +3,10 @@
 # never cost what main reads: as PID 1 the limit is low and a boot can have more processes than
 # the cache leaves room for. Here 250 processes of 3 threads each run under a limit of 400
 # descriptors, which main's one per process fits and a cache of every file does not. Each is
-# charted once, under its name and its parent, which is not init. Under a limit of 128, below
-# one per process, the processes the sampler cannot open are not charted again on every sample
-# (#36): none is charted twice, and none under another parent.
+# charted once, under its name and its parent, which is not init, and as having run nothing while
+# the chart did: the threads whose files the cache lets go of have not exited. Under a limit of
+# 128, below one per process, the processes the sampler cannot open are not charted again on
+# every sample (#36): none is charted twice, and none under another parent.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -35,8 +36,8 @@ for p in $pids; do
         put $p/cgroup "0::/w.slice/w$p.service\n"
         put $p/io "read_bytes: 0\nwrite_bytes: 0\n"
         put $p/schedstat "1000000 0 1\n"
-        put $p/task/2$p/schedstat "0 0 1\n"
-        put $p/task/3$p/schedstat "0 0 1\n"
+        put $p/task/2$p/schedstat "7000000 0 1\n"
+        put $p/task/3$p/schedstat "3000000 0 1\n"
 done
 
 chart() { # limit
@@ -55,7 +56,8 @@ for path, every in ((sys.argv[1], True), (sys.argv[2], False)):
         rows = [p for p in ps if p["pid"] == pid]
         if seen[pid] > 1 or (every and seen[pid] != 1):
             bad.append("%d charted %d times" % (pid, seen[pid]))
-        elif rows and (rows[0]["ppid"] != 900 or (every and rows[0]["name"] != "worker%d" % pid)):
+        elif rows and (rows[0]["ppid"] != 900 or
+                       (every and (rows[0]["name"] != "worker%d" % pid or rows[0]["cpu_ns"] != 0))):
             bad.append("%d: %r" % (pid, rows[0]))
     if not every and not 0 < len(seen) <= 250:
         bad.append("under a limit below one per process, %d processes charted" % len(seen))

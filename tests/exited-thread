@@ -3,18 +3,30 @@
 # takes its counters with it, and the 5 ms it ran while the chart ran stay the process's: in its
 # label and in the JSON (#21). So do they when a new thread takes the exited one's TID before the
 # next sample and has run 1 ms by then. A task directory that cannot be read for a sample says
-# nothing of which threads went: the 5 ms its thread ran are counted once.
+# nothing of which threads went, and a thread's schedstat that reads nothing says nothing of what
+# it ran: the 5 ms are counted once, and the 6 ms a thread has run when it reads again replace them.
 set -e
 d=$(mktemp -d)
-trap 'chmod -R u+rwx "$d"; rm -rf "$d"' EXIT
+trap 'rm -rf "$d"' EXIT
 proc=$d/proc
-mkdir -p "$proc/1/task/1" "$proc/1/task/2" "$proc/3/task/3" "$proc/3/task/4" "$proc/5/task/5" "$proc/5/task/6" "$d/out"
+mkdir -p "$d/out" "$d/aside"
+for p in 1 3 5 7 9; do
+        mkdir -p "$proc/$p/task/$p" "$proc/$p/task/$((p + 1))"
+done
 
 put() {
         printf "$2" > "$proc/$1"
 }
 
-# in place: the sampler keeps a thread's schedstat open, and a truncated file reads as nothing
+# at once, as renameat2's RENAME_EXCHANGE does: a sample between two renames finds no path at all
+swap() {
+        python3 -c 'import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renameat2(-100, sys.argv[1].encode(), -100, sys.argv[2].encode(), 2):
+    sys.exit(os.strerror(ctypes.get_errno()))' "$1" "$2"
+}
+
+# in place: the sampler keeps a thread's schedstat open
 rewrite() {
         printf "$2" 1<> "$proc/$1"
 }
@@ -25,29 +37,39 @@ process() { # pid name
         put "$1/cgroup" "0::/\n"
         put "$1/cmdline" ""
         put "$1/schedstat" "1000000 0 1\n"
+        put "$1/task/$(($1 + 1))/schedstat" "0000000 0 0\n"
 }
 
 put vmstat "pgpgin 0\npgpgout 0\n"
 put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n"
 process 1 worker
-put 1/task/2/schedstat "0000000 0 0\n"
 process 3 reuser
-put 3/task/4/schedstat "0000000 0 0\n"
 process 5 unlisted
-put 5/task/6/schedstat "0000000 0 0\n"
+process 7 unread
+process 9 reread
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
+# the chart ends when told to, after the last write: a slow runner's writes outlast 40 samples
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
 sampler=$!
 sleep 0.1
-rewrite 1/task/2/schedstat "5000000 0 1\n"
-rewrite 3/task/4/schedstat "5000000 0 1\n"
-rewrite 5/task/6/schedstat "5000000 0 1\n"
+for p in 1 3 5 7 9; do
+        rewrite $p/task/$((p + 1))/schedstat "5000000 0 1\n"
+done
 sleep 0.1
-chmod 000 "$proc/5/task"
+# a task directory the sampler cannot open, as root too: a file with four links passes for a
+# directory with threads
+touch "$d/aside/task5"
+ln "$d/aside/task5" "$d/aside/a"; ln "$d/aside/task5" "$d/aside/b"; ln "$d/aside/task5" "$d/aside/c"
+swap "$d/aside/task5" "$proc/5/task"
 rm -r "$proc/1/task/2"
 rewrite 3/task/4/schedstat "1000000 0 1\n"
+: > "$proc/7/task/8/schedstat"
+: > "$proc/9/task/10/schedstat"
 sleep 0.05
-chmod 755 "$proc/5/task"
+swap "$d/aside/task5" "$proc/5/task"
+rewrite 9/task/10/schedstat "6000000 0 1\n"
+sleep 0.1
+kill -HUP $sampler
 wait $sampler
 
 svg=$(echo "$d"/out/*.svg)
@@ -62,4 +84,6 @@ expect() { # pid name label cpu_ns
 expect 1 worker 5.0ms 5000000
 expect 3 reuser 6.0ms 6000000
 expect 5 unlisted 5.0ms 5000000
+expect 7 unread 5.0ms 5000000
+expect 9 reread 6.0ms 6000000
 exit $fail
