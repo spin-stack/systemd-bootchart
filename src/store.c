@@ -830,8 +830,13 @@ schedstat_next:
                 snprintf(filename, sizeof(filename), PID_FMT "/task", pid);
                 if (fstatat(procfd, filename, &task_st, 0) < 0 || task_st.st_nlink <= 3)
                         taskfd = -1;
-                else
+                else {
                         taskfd = open_needed(procfd, filename, O_RDONLY|O_DIRECTORY);
+                        /* threads it could not list have not gone: they stay as last read */
+                        if (taskfd < 0)
+                                for (size_t t = 0; t < ps->n_threads; t++)
+                                        ps->threads[t].seen = true;
+                }
                 if (taskfd >= 0) {
                         _cleanup_closedir_ DIR *taskdir = NULL;
 

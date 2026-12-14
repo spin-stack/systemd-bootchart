@@ -2,12 +2,13 @@
 # A process's CPU sums its main thread's schedstat and each of its threads'. A thread that exits
 # takes its counters with it, and the 5 ms it ran while the chart ran stay the process's: in its
 # label and in the JSON (#21). So do they when a new thread takes the exited one's TID before the
-# next sample and has run 1 ms by then.
+# next sample and has run 1 ms by then. A task directory that cannot be read for a sample says
+# nothing of which threads went: the 5 ms its thread ran are counted once.
 set -e
 d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
+trap 'chmod -R u+rwx "$d"; rm -rf "$d"' EXIT
 proc=$d/proc
-mkdir -p "$proc/1/task/1" "$proc/1/task/2" "$proc/3/task/3" "$proc/3/task/4" "$d/out"
+mkdir -p "$proc/1/task/1" "$proc/1/task/2" "$proc/3/task/3" "$proc/3/task/4" "$proc/5/task/5" "$proc/5/task/6" "$d/out"
 
 put() {
         printf "$2" > "$proc/$1"
@@ -32,15 +33,21 @@ process 1 worker
 put 1/task/2/schedstat "0000000 0 0\n"
 process 3 reuser
 put 3/task/4/schedstat "0000000 0 0\n"
+process 5 unlisted
+put 5/task/6/schedstat "0000000 0 0\n"
 
 timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
 sampler=$!
 sleep 0.1
 rewrite 1/task/2/schedstat "5000000 0 1\n"
 rewrite 3/task/4/schedstat "5000000 0 1\n"
+rewrite 5/task/6/schedstat "5000000 0 1\n"
 sleep 0.1
+chmod 000 "$proc/5/task"
 rm -r "$proc/1/task/2"
 rewrite 3/task/4/schedstat "1000000 0 1\n"
+sleep 0.05
+chmod 755 "$proc/5/task"
 wait $sampler
 
 svg=$(echo "$d"/out/*.svg)
@@ -54,4 +61,5 @@ expect() { # pid name label cpu_ns
 }
 expect 1 worker 5.0ms 5000000
 expect 3 reuser 6.0ms 6000000
+expect 5 unlisted 5.0ms 5000000
 exit $fail
