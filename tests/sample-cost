@@ -1,10 +1,10 @@
 #! /bin/sh
 # What a sample costs, per process it reads, on the host's own /proc (#16): the sampler's CPU from
 # the JSON, over its samples and the processes it charted. The ceiling is three times what a CI
-# runner measured: it catches a sampler several times slower. Going back to opening each file on
+# runner measured (4.07 and 3.71 us, gcc and clang with ASan, about 340 processes): it catches a sampler several times slower. Going back to opening each file on
 # each sample costs a third more under ASan, within the noise; tests/opens is what catches that.
 set -e
-ceiling=${SAMPLE_COST_CEILING_US:-1000}
+ceiling=${SAMPLE_COST_CEILING_US:-12}
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 ./systemd-bootchart -o "$d" -r -c -f 100 -n 100 >/dev/null
