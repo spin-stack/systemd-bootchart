@@ -797,6 +797,12 @@ schedstat_next:
                 }
 
                 s = pread(ps->schedstat, buf, sizeof(buf) - 1, 0);
+                if (s < 0 && errno == ESRCH) {
+                        /* the process this was opened for is gone, and the pid listed is another's:
+                         * this record ends, and the next sample starts the new process's own */
+                        ps->still_running = false;
+                        continue;
+                }
                 if (s <= 0)
                         continue;
 
