@@ -699,12 +699,21 @@ schedstat_next:
                                 break;
                 }
 
-                /* end of our LL? then append a new record */
+                /* end of our LL? then append a new record, once its stat says its parent */
                 if (ps->pid != pid) {
-                        struct ps_struct *parent;
+                        struct ps_struct *parent, **ps_next;
+
+                        /* ppid, after the comm in parentheses, which can hold spaces and
+                         * parentheses of its own, so after the last ')' */
+                        if (pid_read(procfd, pid, "stat", buf, sizeof(buf)) <= 0)
+                                continue;
+
+                        m = strrchr(buf, ')');
+                        if (!m || sscanf(m + 1, " %*c %i", &p) != 1)
+                                continue;
 
                         /* find the insertion point for the last item */
-                        struct ps_struct **ps_next = &ps->next_ps;
+                        ps_next = &ps->next_ps;
                         while (*ps_next) {
                                 ps_next = &(*ps_next)->next_ps;
                         }
@@ -730,16 +739,6 @@ schedstat_next:
 
                         /* mark our first sample */
                         ps->first = ps->last = ps->sample;
-
-                        /* ppid, after the comm in parentheses, which can hold spaces and
-                         * parentheses of its own, so after the last ')' */
-                        if (pid_read(procfd, pid, "stat", buf, sizeof(buf)) <= 0)
-                                continue;
-
-                        m = strrchr(buf, ')');
-                        if (!m || sscanf(m + 1, " %*c %i", &p) != 1)
-                                continue;
-
                         ps->ppid = p;
 
                         /*
