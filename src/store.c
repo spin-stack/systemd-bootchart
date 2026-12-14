@@ -75,13 +75,15 @@ static char *bufgetline(char *buf) {
         return c;
 }
 
+static int open_needed(int dirfd, const char *path, int flags);
+
 static int pid_cmdline_strscpy(int procfd, char *buffer, size_t buf_len, int pid) {
         char filename[PATH_MAX];
         _cleanup_close_ int fd = -1;
         ssize_t n;
 
         sprintf(filename, "%d/cmdline", pid);
-        fd = openat(procfd, filename, O_RDONLY|O_CLOEXEC);
+        fd = open_needed(procfd, filename, O_RDONLY);
         if (fd < 0)
                 return -errno;
 
@@ -97,32 +99,77 @@ static int pid_cmdline_strscpy(int procfd, char *buffer, size_t buf_len, int pid
         return 0;
 }
 
-/* Descriptors the sampler keeps open across samples, and how many it may keep: below the limit,
- * with room for what else it opens. */
-static unsigned n_kept, max_kept;
+/* Descriptors kept from one sample to the next. A process's own schedstat, and its smaps with -p,
+ * are needed: the sampler keeps them as it always has. Its comm, io, cgroup and its threads'
+ * schedstat are a cache that makes a sample cheaper, and may never cost a needed open: it grows
+ * only while it leaves room below the limit for the needed ones and 128 more, and a needed open
+ * that finds no descriptor closes the whole cache and halves how large it may grow. */
+static unsigned n_needed, n_cached, max_cached, fd_limit;
+static struct ps_struct *kept_ps_first;
 
-static void kept_init(void) {
+static void kept_init(struct ps_struct *ps_first) {
         struct rlimit rl;
 
-        if (max_kept > 0 || getrlimit(RLIMIT_NOFILE, &rl) < 0 || rl.rlim_cur <= 128)
+        if (kept_ps_first)
                 return;
-        max_kept = MIN(rl.rlim_cur - 128, (rlim_t) UINT_MAX);
+        kept_ps_first = ps_first;
+        if (getrlimit(RLIMIT_NOFILE, &rl) < 0)
+                return;
+        fd_limit = MIN(rl.rlim_cur, (rlim_t) UINT_MAX);
+        max_cached = fd_limit;
 }
 
-static int kept_close(int fd) {
+static bool cache_has_room(void) {
+        return n_cached < max_cached && n_needed + n_cached + 128 < fd_limit;
+}
+
+static int cached_close(int fd) {
         if (fd >= 0) {
                 close(fd);
-                n_kept--;
+                n_cached--;
         }
         return -1;
 }
 
+static int needed_close(int fd) {
+        if (fd >= 0) {
+                close(fd);
+                n_needed--;
+        }
+        return -1;
+}
+
+static void cache_close_all(void) {
+        struct ps_struct *ps;
+        size_t i;
+
+        for (ps = kept_ps_first->next_ps; ps; ps = ps->next_ps) {
+                ps->comm = cached_close(ps->comm);
+                ps->io = cached_close(ps->io);
+                ps->cgroup_fd = cached_close(ps->cgroup_fd);
+                for (i = 0; i < ps->n_threads; i++)
+                        ps->threads[i].schedstat = cached_close(ps->threads[i].schedstat);
+        }
+}
+
+/* openat, and when the sampler is out of descriptors, again once the cache has let go of its own */
+static int open_needed(int dirfd, const char *path, int flags) {
+        int fd = openat(dirfd, path, flags|O_CLOEXEC);
+
+        if (fd < 0 && (errno == EMFILE || errno == ENFILE) && n_cached > 0) {
+                max_cached = n_cached / 2;
+                cache_close_all();
+                fd = openat(dirfd, path, flags|O_CLOEXEC);
+        }
+        return fd;
+}
+
 /* Reads PATH under DIRFD into BUF, NUL-terminated, and returns its length. The file is opened once
- * and kept in *FD, then read again with pread, since opening and closing a file of /proc cost
- * more than reading it. Past the descriptors it may keep, it opens and closes as before. A kept
- * file whose task has gone (ESRCH) is opened again once: a thread that exited leaves its TID to
- * a new one. Other errors, as reading another user's io, are checked on each read and stay. */
-static ssize_t kept_read(int dirfd, const char *path, int *fd, char *buf, size_t size) {
+ * and kept in *FD while the cache has room, then read again with pread, since opening and closing
+ * a file of /proc cost more than reading it; without room it is opened and closed as before. A
+ * kept file whose task has gone (ESRCH) is opened again once: a thread that exited leaves its TID
+ * to a new one. Other errors, as reading another user's io, are checked on each read and stay. */
+static ssize_t cached_read(int dirfd, const char *path, int *fd, char *buf, size_t size) {
         _cleanup_close_ int once = -1;
         bool reopened = false;
         ssize_t n;
@@ -131,12 +178,12 @@ static ssize_t kept_read(int dirfd, const char *path, int *fd, char *buf, size_t
                 int f = *fd;
 
                 if (f < 0) {
-                        f = openat(dirfd, path, O_RDONLY|O_CLOEXEC);
+                        f = open_needed(dirfd, path, O_RDONLY);
                         if (f < 0)
                                 return -errno;
-                        if (n_kept < max_kept) {
+                        if (cache_has_room()) {
                                 *fd = f;
-                                n_kept++;
+                                n_cached++;
                         } else {
                                 once = f;
                                 reopened = true;
@@ -148,7 +195,7 @@ static ssize_t kept_read(int dirfd, const char *path, int *fd, char *buf, size_t
                         break;
                 if (reopened || errno != ESRCH)
                         return -errno;
-                *fd = kept_close(*fd);
+                *fd = cached_close(*fd);
                 reopened = true;
         }
 
@@ -163,7 +210,7 @@ static ssize_t pid_read(int procfd, int pid, const char *name, char *buf, size_t
         ssize_t n;
 
         xsprintf(path, "%d/%s", pid, name);
-        fd = openat(procfd, path, O_RDONLY|O_CLOEXEC);
+        fd = open_needed(procfd, path, O_RDONLY);
         if (fd < 0)
                 return -errno;
 
@@ -186,7 +233,7 @@ static char *pid_cgroup(int procfd, struct ps_struct *ps) {
         char *line, *path = NULL, *deleted;
 
         xsprintf(name, "%d/cgroup", ps->pid);
-        if (kept_read(procfd, name, &ps->cgroup_fd, buf, sizeof(buf)) < 0)
+        if (cached_read(procfd, name, &ps->cgroup_fd, buf, sizeof(buf)) < 0)
                 return NULL;
 
         for (line = buf; line && *line; line = bufgetline(line)) {
@@ -224,7 +271,7 @@ static void pid_read_identity(int procfd, struct ps_struct *ps) {
         char comm[64], name[64];
 
         xsprintf(name, "%d/comm", ps->pid);
-        if (kept_read(procfd, name, &ps->comm, comm, sizeof(comm)) > 0)
+        if (cached_read(procfd, name, &ps->comm, comm, sizeof(comm)) > 0)
                 strscpy(ps->name, sizeof(ps->name), truncate_nl(comm));
 
         /* A comm of digits is the descriptor an fexecve ran ("/dev/fd/9"), and an executor
@@ -261,7 +308,7 @@ static void pid_read_io(int procfd, struct ps_struct *ps, struct ps_sched_struct
         char *line;
 
         xsprintf(name, "%d/io", ps->pid);
-        if (kept_read(procfd, name, &ps->io, buf, sizeof(buf)) <= 0)
+        if (cached_read(procfd, name, &ps->io, buf, sizeof(buf)) <= 0)
                 return;
 
         for (line = buf; line && *line; line = bufgetline(line)) {
@@ -298,17 +345,17 @@ const char *ps_unit(const struct ps_struct *ps) {
 void ps_close_files(struct ps_struct *ps) {
         size_t i;
 
-        ps->schedstat = kept_close(ps->schedstat);
-        ps->comm = kept_close(ps->comm);
-        ps->io = kept_close(ps->io);
-        ps->cgroup_fd = kept_close(ps->cgroup_fd);
+        ps->schedstat = needed_close(ps->schedstat);
+        ps->comm = cached_close(ps->comm);
+        ps->io = cached_close(ps->io);
+        ps->cgroup_fd = cached_close(ps->cgroup_fd);
         for (i = 0; i < ps->n_threads; i++)
-                kept_close(ps->threads[i].schedstat);
+                cached_close(ps->threads[i].schedstat);
         ps->threads = mfree(ps->threads);
         ps->n_threads = ps->n_threads_allocated = 0;
         if (ps->smaps) {
                 ps->smaps = safe_fclose(ps->smaps);
-                n_kept--;
+                n_needed--;
         }
 }
 
@@ -333,7 +380,7 @@ static ssize_t thread_read_schedstat(int taskfd, struct ps_struct *ps, int tid, 
 
         t->seen = true;
         xsprintf(name, "%d/schedstat", tid);
-        return kept_read(taskfd, name, &t->schedstat, buf, size);
+        return cached_read(taskfd, name, &t->schedstat, buf, size);
 }
 
 /* Closes the schedstat of each thread that has gone since the last sample. */
@@ -342,7 +389,7 @@ static void threads_forget_unseen(struct ps_struct *ps) {
 
         for (i = 0; i < ps->n_threads; i++) {
                 if (!ps->threads[i].seen) {
-                        kept_close(ps->threads[i].schedstat);
+                        cached_close(ps->threads[i].schedstat);
                         continue;
                 }
                 ps->threads[i].seen = false;
@@ -486,7 +533,7 @@ int log_sample(DIR *proc,
         if (procfd < 0)
                 return -errno;
 
-        kept_init();
+        kept_init(ps_first);
 
         if (vmstat < 0) {
                 /* block stuff */
@@ -679,10 +726,10 @@ schedstat_next:
                 /* rt, wt */
                 if (ps->schedstat < 0) {
                         sprintf(filename, "%d/schedstat", pid);
-                        ps->schedstat = openat(procfd, filename, O_RDONLY|O_CLOEXEC);
+                        ps->schedstat = open_needed(procfd, filename, O_RDONLY);
                         if (ps->schedstat < 0)
                                 continue;
-                        n_kept++;
+                        n_needed++;
                 }
 
                 s = pread(ps->schedstat, buf, sizeof(buf) - 1, 0);
@@ -723,7 +770,7 @@ schedstat_next:
                 if (fstatat(procfd, filename, &task_st, 0) < 0 || task_st.st_nlink <= 3)
                         taskfd = -1;
                 else
-                        taskfd = openat(procfd, filename, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+                        taskfd = open_needed(procfd, filename, O_RDONLY|O_DIRECTORY);
                 if (taskfd >= 0) {
                         _cleanup_closedir_ DIR *taskdir = NULL;
 
@@ -789,11 +836,11 @@ schedstat_next:
                 if (!ps->smaps) {
                         /* smaps_rollup was introduced in kernel 4.14 */
                         sprintf(filename, "%d/smaps_rollup", pid);
-                        fd = openat(procfd, filename, O_RDONLY|O_CLOEXEC);
+                        fd = open_needed(procfd, filename, O_RDONLY);
                         if (fd < 0) {
                                 sprintf(filename, "%d/smaps", pid);
                                 /* If we can't open smaps_rollup, try with smaps */
-                                fd = openat(procfd, filename, O_RDONLY|O_CLOEXEC);
+                                fd = open_needed(procfd, filename, O_RDONLY);
                         }
                         if (fd < 0)
                                 goto next;
@@ -802,7 +849,7 @@ schedstat_next:
                                 close(fd);
                                 goto next;
                         }
-                        n_kept++;
+                        n_needed++;
                         setvbuf(ps->smaps, smaps_buf, _IOFBF, sizeof(smaps_buf));
                 } else {
                         rewind(ps->smaps);

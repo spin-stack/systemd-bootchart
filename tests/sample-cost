@@ -1,0 +1,21 @@
+#! /bin/sh
+# What a sample costs, per process it reads, on the host's own /proc (#16): the sampler's CPU from
+# the JSON, over its samples and the processes it charted. The ceiling is three times what a CI
+# runner measured: it catches a sampler several times slower. Going back to opening each file on
+# each sample costs a third more under ASan, within the noise; tests/opens is what catches that.
+set -e
+ceiling=${SAMPLE_COST_CEILING_US:-1000}
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+./systemd-bootchart -o "$d" -r -c -f 100 -n 100 >/dev/null
+python3 - "$d"/*.json "$ceiling" <<'PY'
+import json, sys
+chart = json.load(open(sys.argv[1]))
+ceiling = float(sys.argv[2])
+samples, processes = len(chart["samples"]), len(chart["processes"])
+us = chart["sampler_cpu_ns"] / 1000.0 / samples / processes
+print("# %.2f us a process a sample: %d processes, %d samples, ceiling %.1f" % (us, processes, samples, ceiling))
+if us > ceiling:
+    print("not ok - a sample costs %.2f us a process, over %.1f" % (us, ceiling))
+    sys.exit(1)
+PY
