@@ -836,7 +836,7 @@ schedstat_next:
                  * and one a thread. Most of a boot's processes have one, and listing their task
                  * directories took most of the sampler's time. */
                 snprintf(filename, sizeof(filename), PID_FMT "/task", pid);
-                if (fstatat(procfd, filename, &task_st, 0) < 0 || task_st.st_nlink <= 3)
+                if (fstatat(procfd, filename, &task_st, 0) == 0 && task_st.st_nlink <= 3)
                         taskfd = -1;
                 else {
                         taskfd = open_needed(procfd, filename, O_RDONLY|O_DIRECTORY);
