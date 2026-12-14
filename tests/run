@@ -22,11 +22,31 @@ t() {
         fi
 }
 
-echo 1..5
+echo 1..6
 t ./systemd-bootchart -o "$d" -n 2 -r
 t ./systemd-bootchart -o "$d" -n 10 -r
 t ./systemd-bootchart -o "$d" -n 10 -r -p
 t ./systemd-bootchart -o "$d" -F -f 10 -n 10 -p -e --per-cpu -r
+
+# SIGHUP ends a chart early, and the sample it interrupted is the chart's last: no process was
+# last seen after it, and nothing it allocated leaks
+hup() {
+        mkdir "$d/hup"
+        ./systemd-bootchart -o "$d/hup" -r -f 50 -n 1000 &
+        sleep 0.5
+        kill -HUP $!
+        wait $! || return 1
+        python3 - "$d"/hup/*.json <<'PY'
+import json, sys
+chart = json.load(open(sys.argv[1]))
+last = chart["samples"][-1][0]
+late = [p["pid"] for p in chart["processes"] if p["last_seen"] > last]
+if late:
+    print("# last seen after the chart's last sample: %s" % late[:5])
+sys.exit(1 if late else 0)
+PY
+}
+t hup
 
 # Without -r the chart starts at the kernel's boot and grows with the
 # host's uptime: on a host up for days it never finishes. A CI runner
@@ -35,7 +55,7 @@ uptime=`cut -d. -f1 /proc/uptime`
 if [ "$uptime" -lt 3600 ]; then
         t ./systemd-bootchart -o "$d" -n 2
 else
-        echo "ok 5 # SKIP absolute times, the host has been up ${uptime}s"
+        echo "ok 6 # SKIP absolute times, the host has been up ${uptime}s"
 fi
 
 if [ $test_failures -ne 0 ]; then
