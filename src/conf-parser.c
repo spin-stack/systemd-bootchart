@@ -17,6 +17,7 @@
   along with systemd; If not, see <http://www.gnu.org/licenses/>.
 ***/
 
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -24,8 +25,8 @@
 #include <string.h>
 
 #include "alloc-util.h"
-#include "conf-files.h"
 #include "conf-parser.h"
+#include "dirent-util.h"
 #include "fd-util.h"
 #include "fs-util.h"
 #include "log.h"
@@ -33,9 +34,9 @@
 #include "parse-util.h"
 #include "path-util.h"
 #include "string-util.h"
-#include "strv.h"
 //#include "syslog-util.h"
 #include "utf8.h"
+#include "util.h"
 
 int config_item_table_lookup(
                 const void *table,
@@ -345,7 +346,67 @@ int config_parse(const char *unit,
         return 0;
 }
 
-/* Parse each config file in the specified directories. */
+static int base_cmp(const void *a, const void *b) {
+        return strcmp(basename(*(char * const *) a), basename(*(char * const *) b));
+}
+
+static void files_free(char **files, size_t n) {
+        size_t i;
+
+        for (i = 0; i < n; i++)
+                free(files[i]);
+        free(files);
+}
+
+/* The *.conf files in the directories of the nulstr dirs, sorted by file name. Of files with the
+ * same name, the one in the first directory hides the others. */
+static int files_list(const char *dirs, char ***ret, size_t *ret_n) {
+        char **files = NULL;
+        size_t n = 0, allocated = 0;
+        const char *dir;
+
+        NULSTR_FOREACH(dir, dirs) {
+                _cleanup_closedir_ DIR *d = NULL;
+                size_t i;
+                struct dirent *de;
+
+                d = opendir(dir);
+                if (!d) {
+                        if (errno != ENOENT)
+                                log_debug_errno(errno, "Failed to search for files in %s, ignoring: %m", dir);
+                        continue;
+                }
+
+                FOREACH_DIRENT(de, d, log_debug_errno(errno, "Failed to search for files in %s, ignoring: %m", dir)) {
+                        if (!dirent_is_file_with_suffix(de, ".conf"))
+                                continue;
+
+                        for (i = 0; i < n; i++)
+                                if (streq(basename(files[i]), de->d_name))
+                                        break;
+                        if (i < n)
+                                continue;
+
+                        if (!GREEDY_REALLOC(files, allocated, n + 1))
+                                goto oom;
+                        files[n] = strjoin(dir, "/", de->d_name, NULL);
+                        if (!files[n])
+                                goto oom;
+                        n++;
+                }
+        }
+
+        qsort_safe(files, n, sizeof(char *), base_cmp);
+        *ret = files;
+        *ret_n = n;
+        return 0;
+
+oom:
+        files_free(files, n);
+        return -ENOMEM;
+}
+
+/* Parse the config file, then each one in the specified directories. */
 int config_parse_many(const char *conf_file,
                       const char *conf_file_dirs,
                       const char *sections,
@@ -353,27 +414,22 @@ int config_parse_many(const char *conf_file,
                       const void *table,
                       bool relaxed,
                       void *userdata) {
-        _cleanup_strv_free_ char **files = NULL;
-        char **fn;
+        char **files;
+        size_t n, i;
         int r;
 
-        r = conf_files_list_nulstr(&files, ".conf", NULL, conf_file_dirs);
+        r = files_list(conf_file_dirs, &files, &n);
         if (r < 0)
                 return r;
 
-        if (conf_file) {
+        if (conf_file)
                 r = config_parse(NULL, conf_file, NULL, sections, lookup, table, relaxed, false, true, userdata);
-                if (r < 0)
-                        return r;
-        }
 
-        STRV_FOREACH(fn, files) {
-                r = config_parse(NULL, *fn, NULL, sections, lookup, table, relaxed, false, true, userdata);
-                if (r < 0)
-                        return r;
-        }
+        for (i = 0; i < n && r >= 0; i++)
+                r = config_parse(NULL, files[i], NULL, sections, lookup, table, relaxed, false, true, userdata);
 
-        return 0;
+        files_free(files, n);
+        return r;
 }
 
 #define DEFINE_PARSER(type, vartype, conv_func)                         \
