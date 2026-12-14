@@ -190,12 +190,35 @@ expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 "Output=$out" Init=/sbi
         PlotMemoryUsage=1 PlotEntropyGraph=1 ScaleX=2.000000 ScaleY=3.000000 ControlGroup=1 \
         PerCPU=1 Cmdline=1
 
-reset
-put "$main" "[Bootchart]" "Frequency=0"
-if timeout 30 ./systemd-bootchart --proc "$proc" -n 2 -r -o "$out" > "$d/log" 2>&1 ||
-   ! grep -qF "Frequency needs to be > 0" "$d/log"; then
-        echo "not ok - Frequency=0 is not refused"
-        fail=1
-fi
+# What cannot be charted is refused before the first sample: the sampler says so and exits 1,
+# with no chart and no crash.
+refused() { # case file-lines args...
+        reset
+        [ -z "$2" ] || put "$main" "[Bootchart]" "$2"
+        rm -rf "$out"
+        mkdir -p "$out"
+        if timeout 30 ./systemd-bootchart --proc "$proc" -r -o "$out" $3 > "$d/log" 2>&1 ||
+           [ -n "$(ls "$out")" ] || grep -qE "Sanitizer|runtime error" "$d/log"; then
+                echo "not ok - $1 is not refused"
+                cat "$d/log"
+                fail=1
+        fi
+}
+refused "Frequency=0" "Frequency=0" "-n 2"
+refused "Samples=0" "Samples=0" "-f 100"
+refused "-n 0" "" "-n 0 -f 100"
+refused "-n -1" "" "-n -1 -f 100"
+
+# As the kernel's init, the sampler execs the real init whatever it was set to: a setting that
+# cannot be charted costs the chart, not the boot.
+printf '#! /bin/sh\ntouch "%s"\n' "$d/init-ran" > "$d/init"
+chmod +x "$d/init"
+for setting in Frequency=0 Samples=0; do
+        reset
+        put "$main" "[Bootchart]" "$setting"
+        rm -f "$d/init-ran"
+        timeout 30 unshare -pf ./systemd-bootchart --proc "$proc" -i "$d/init" -r -o "$out" > "$d/log" 2>&1 || true
+        [ -e "$d/init-ran" ] || { echo "not ok - as init with $setting, init never ran"; cat "$d/log"; fail=1; }
+done
 
 exit $fail
