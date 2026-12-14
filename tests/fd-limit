@@ -1,0 +1,54 @@
+#! /bin/sh
+# The sampler keeps a cache of open files under /proc to make a sample cheaper (#16), and it may
+# never cost what main reads: as PID 1 the limit is low and a boot can have more processes than
+# the cache leaves room for. Here 250 processes of 3 threads each run under a limit of 400
+# descriptors, which main's one per process fits and a cache of every file does not. Each is
+# charted once, under its name and its parent.
+set -e
+ulimit -n 400
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc/1/task" "$d/out"
+
+put() {
+        printf "$2" > "$proc/$1"
+}
+
+put vmstat "pgpgin 0\npgpgout 0\n"
+put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n"
+put 1/comm "systemd\n"
+put 1/stat "1 (systemd) S 0 0 0\n"
+put 1/cgroup "0::/init.scope\n"
+put 1/schedstat "1000 0 1\n"
+pids=$(seq 1000 1249)
+for p in $pids; do
+        mkdir -p "$proc/$p/task/$p" "$proc/$p/task/2$p" "$proc/$p/task/3$p"
+        put $p/comm "worker$p\n"
+        put $p/stat "$p (worker$p) S 1 0 0\n"
+        put $p/cgroup "0::/w.slice/w$p.service\n"
+        put $p/io "read_bytes: 0\nwrite_bytes: 0\n"
+        put $p/schedstat "1000000 0 1\n"
+        put $p/task/2$p/schedstat "0 0 1\n"
+        put $p/task/3$p/schedstat "0 0 1\n"
+done
+
+timeout 60 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 20 -n 25 >/dev/null
+
+python3 - "$d"/out/*.json <<'PY'
+import collections, json, sys
+ps = json.load(open(sys.argv[1]))["processes"]
+seen = collections.Counter(p["pid"] for p in ps)
+bad = []
+for pid in range(1000, 1250):
+    rows = [p for p in ps if p["pid"] == pid]
+    if seen[pid] != 1:
+        bad.append("%d charted %d times" % (pid, seen[pid]))
+    elif rows[0]["name"] != "worker%d" % pid or rows[0]["ppid"] != 1:
+        bad.append("%d: %r" % (pid, rows[0]))
+for b in bad[:10]:
+    print("not ok - " + b)
+if bad:
+    print("# %d of 250 processes wrong" % len(bad))
+sys.exit(1 if bad else 0)
+PY

@@ -80,7 +80,10 @@ EXTRA_DIST = \
 	tests/before-proc \
 	tests/io-graphs \
 	tests/initcall \
-	tests/before-chart
+	tests/before-chart \
+	tests/opens \
+	tests/fd-limit \
+	tests/sample-cost
 
 MANPAGES = man/bootchart.conf.5 man/systemd-bootchart.1
 MANPAGES_ALIAS = man/bootchart.conf.d.5
@@ -214,7 +217,10 @@ TESTS = \
 	tests/before-proc \
 	tests/io-graphs \
 	tests/initcall \
-	tests/before-chart
+	tests/before-chart \
+	tests/opens \
+	tests/fd-limit \
+	tests/sample-cost
 
 substitutions = \
 	'|rootlibexecdir=$(rootlibexecdir)|'

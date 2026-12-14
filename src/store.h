@@ -29,6 +29,7 @@
 double gettime_ns(void);
 void log_uptime(void);
 const char *ps_unit(const struct ps_struct *ps);
+void ps_close_files(struct ps_struct *ps);
 double ps_cpu_ns(const struct ps_struct *ps);
 double ps_wait_ns(const struct ps_struct *ps);
 uint64_t ps_read_bytes(const struct ps_struct *ps);
