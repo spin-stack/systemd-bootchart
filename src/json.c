@@ -9,10 +9,10 @@
 
 /*
  * The chart's numbers, beside the SVG, for a program to compare two boots by: the system's
- * counters at every sample, and every process's totals. Counters are written as the kernel
- * keeps them, cumulative, so a reader takes the differences it needs over the intervals it
- * chooses. Times are seconds on the chart's clock: since boot, or since the sampler started
- * with --rel.
+ * counters at every sample, and what every process did while the chart ran. The counters are
+ * written as the kernel keeps them, cumulative, so a reader takes the differences it needs over
+ * the intervals it chooses. Times are seconds on the chart's clock: since boot, or since the
+ * sampler started with --rel.
  *
  * "samples" holds one row per sample, oldest first, whose values "sample_columns" names:
  * the sample's time; /proc/schedstat's run and wait time summed over the CPUs, in ns;
@@ -22,9 +22,9 @@
  * sampler_cpu_ns is the CPU time the sampler itself took to take the samples, which the
  * system's run time includes and which the processes it charted could not use.
  *
- * A process's cpu_ns, wait_ns, read_bytes and write_bytes are its totals at the last sample
- * that saw it: for a process already running when the chart started, they include what it did
- * before. first_seen and last_seen are the times of the samples that saw it first and last.
+ * A process's cpu_ns, wait_ns, read_bytes and write_bytes are what it did while the chart ran,
+ * as its label says, counted for one already running from the first sample that read them.
+ * first_seen and last_seen are the times of the samples that saw it first and last.
  */
 
 #include <errno.h>
