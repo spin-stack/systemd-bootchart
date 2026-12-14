@@ -84,6 +84,9 @@ struct ps_thread {
         int tid;
         int schedstat;
         bool seen;
+        /* its schedstat as last read */
+        long long runtime;
+        long long waittime;
 };
 
 /* process info */
@@ -108,6 +111,11 @@ struct ps_struct {
         struct ps_thread *threads;
         size_t n_threads, n_threads_allocated;
         FILE *smaps;
+
+        /* what its threads that exited had run, as last read: an exited thread's schedstat
+         * goes with it, and what it ran stays the process's */
+        long long exited_runtime;
+        long long exited_waittime;
 
         /* used to garbage collect running process list*/
         bool still_running;
