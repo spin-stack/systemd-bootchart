@@ -147,7 +147,7 @@
 
       <varlistentry>
         <term><option>-n</option></term>
-        <term><option>--sample <replaceable>N</replaceable></option></term>
+        <term><option>--samples <replaceable>N</replaceable></option></term>
         <listitem><para>Specify the number of samples,
         <replaceable>N</replaceable>, to record. Samples will be
         recorded at intervals defined with <option>--freq</option>.
@@ -203,6 +203,12 @@
         a v1 or hybrid one, and read again whenever the process has run, since
         a service's processes move into its unit's control group after they
         start.</para></listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--per-cpu</option></term>
+        <listitem><para>Draw a utilization graph for each CPU below
+        the overall one.</para></listitem>
       </varlistentry>
 
       <varlistentry>
