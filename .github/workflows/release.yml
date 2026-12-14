@@ -38,7 +38,7 @@ jobs:
     - name: Install dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install autoconf automake libtool pkg-config gcc make
+        sudo apt-get install -y autoconf automake libtool pkg-config gcc make
 
     - name: Build static
       run: |
@@ -83,5 +83,10 @@ jobs:
       run: |
         chmod +x systemd-bootchart-linux-*
         sha256sum systemd-bootchart-linux-* | tee SHA256SUMS
-        gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes \
-                systemd-bootchart-linux-amd64 systemd-bootchart-linux-arm64 SHA256SUMS
+        files="systemd-bootchart-linux-amd64 systemd-bootchart-linux-arm64 SHA256SUMS"
+        # a rerun of the job on a tag already released replaces its files
+        if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber $files
+        else
+                gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $files
+        fi

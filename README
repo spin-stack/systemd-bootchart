@@ -13,6 +13,7 @@ paths, build from source.
   curl -LO https://github.com/spin-stack/systemd-bootchart/releases/download/<tag>/systemd-bootchart-linux-amd64
   curl -LO https://github.com/spin-stack/systemd-bootchart/releases/download/<tag>/SHA256SUMS
   sha256sum --ignore-missing -c SHA256SUMS
+  chmod +x systemd-bootchart-linux-amd64
 
 To try a pull request or a commit of main before a release, take the binary its Release run built:
 
