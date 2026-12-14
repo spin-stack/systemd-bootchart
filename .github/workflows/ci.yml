@@ -50,7 +50,10 @@ jobs:
         ./autogen.sh
         ./configure --without-libsystemd --disable-man || { cat config.log; exit 1; }
         make -j
-        make -j -k check
+        make -j -k check || {
+                grep -l '^:test-result: \(FAIL\|ERROR\)' tests/*.trs | sed 's/trs$/log/' | xargs tail -n +1
+                exit 1
+        }
 
 
     - name: tests/run's own lines, and what a sample cost

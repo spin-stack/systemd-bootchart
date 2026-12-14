@@ -22,9 +22,9 @@
  * sampler_cpu_ns is the CPU time the sampler itself took to take the samples, which the
  * system's run time includes and which the processes it charted could not use.
  *
- * A process's cpu_ns, wait_ns, read_bytes and write_bytes are its totals at the last sample
- * that saw it: for a process already running when the chart started, they include what it did
- * before. first_seen and last_seen are the times of the samples that saw it first and last.
+ * A process's cpu_ns, wait_ns, read_bytes and write_bytes are what it did while the chart ran,
+ * as its label says, counted for one already running from the first sample that read them.
+ * first_seen and last_seen are the times of the samples that saw it first and last.
  */
 
 #include <errno.h>
