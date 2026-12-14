@@ -85,6 +85,7 @@ EXTRA_DIST = \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost \
+	tests/conf \
 	tests/growth \
 	.github/growth
 
@@ -225,6 +226,7 @@ TESTS = \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost \
+	tests/conf \
 	tests/growth
 
 substitutions = \
