@@ -1189,34 +1189,53 @@ static void svg_ps_bars(FILE *of,
         }
 }
 
-static void svg_top_ten_cpu(FILE *of, struct ps_struct *ps_first) {
-        struct ps_struct *top[10];
-        struct ps_struct emptyps = {};
-        struct ps_struct *ps;
-        int n, m;
+/* The ten largest of what a table ranks, largest first. */
+struct top {
+        const void *item[10];
+        double amount[10];
+};
 
-        for (n = 0; n < (int) ELEMENTSOF(top); n++)
-                top[n] = &emptyps;
+/* Puts ITEM among the ten largest. One whose AMOUNT is none is not one of them, and of two
+ * equal the one put first stays first. */
+static void top_put(struct top *top, const void *item, double amount) {
+        size_t n, m;
 
-        /* walk all ps's and setup ptrs */
-        ps = ps_first;
-        while ((ps = get_next_ps(ps, ps_first))) {
-                for (n = 0; n < 10; n++) {
-                        if (ps_cpu(ps) <= (top[n] == &emptyps ? 0.0 : ps_cpu(top[n])))
-                                continue;
-                        /* cascade insert */
-                        for (m = 9; m > n; m--)
-                                top[m] = top[m-1];
-                        top[n] = ps;
-                        break;
+        for (n = 0; n < ELEMENTSOF(top->item); n++) {
+                if (amount <= top->amount[n])
+                        continue;
+                for (m = ELEMENTSOF(top->item) - 1; m > n; m--) {
+                        top->item[m] = top->item[m - 1];
+                        top->amount[m] = top->amount[m - 1];
                 }
+                top->item[n] = item;
+                top->amount[n] = amount;
+                return;
         }
+}
+
+/* Opens row N of a table, or returns false past its last. */
+static bool top_row(FILE *of, const struct top *top, size_t n) {
+        if (n >= ELEMENTSOF(top->item) || !top->item[n])
+                return false;
+        fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%zu\">", 20 + n * 13);
+        return true;
+}
+
+static void svg_top_ten_cpu(FILE *of, struct ps_struct *ps_first) {
+        struct top top = {};
+        struct ps_struct *ps = ps_first;
+        const struct ps_struct *p;
+        size_t n;
+
+        while ((ps = get_next_ps(ps, ps_first)))
+                top_put(&top, ps, ps_cpu(ps));
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top CPU consumers:</text>\n");
-        for (n = 0; n < 10 && top[n] != &emptyps; n++) {
-                fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">%3.01fms", 20 + (n * 13), to_ms(ps_cpu(top[n])));
-                svg_wait_amount(of, ps_wait(top[n]));
-                fprintf(of, " - <![CDATA[%s]]> [%d]</text>\n", top[n]->name, top[n]->pid);
+        for (n = 0; top_row(of, &top, n); n++) {
+                p = top.item[n];
+                fprintf(of, "%3.01fms", to_ms(ps_cpu(p)));
+                svg_wait_amount(of, ps_wait(p));
+                fprintf(of, " - <![CDATA[%s]]> [%d]</text>\n", p->name, p->pid);
         }
 }
 
@@ -1229,9 +1248,11 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 uint64_t read_bytes;
                 uint64_t write_bytes;
                 int processes;
-        } units[256] = {}, *top[10] = {};
+        } units[256] = {};
+        const struct unit_total *u;
+        struct top top = {};
         struct ps_struct *ps;
-        int n_units = 0, n, m;
+        int n_units = 0, n;
 
         ps = ps_first;
         while ((ps = get_next_ps(ps, ps_first))) {
@@ -1255,94 +1276,52 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
         }
 
         for (n = 0; n < n_units; n++)
-                for (m = 0; m < (int) ELEMENTSOF(top); m++) {
-                        int k;
-
-                        if (units[n].total <= (top[m] ? top[m]->total : 0))
-                                continue;
-                        for (k = ELEMENTSOF(top) - 1; k > m; k--)
-                                top[k] = top[k-1];
-                        top[m] = &units[n];
-                        break;
-                }
+                top_put(&top, &units[n], units[n].total);
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top CPU consumers by unit:</text>\n");
-        for (n = 0; n < (int) ELEMENTSOF(top) && top[n]; n++) {
-                fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">%3.01fms",
-                        20 + (n * 13),
-                        to_ms(top[n]->total));
-                svg_wait_amount(of, top[n]->wait);
-                svg_io_amounts(of, ", ", top[n]->read_bytes, top[n]->write_bytes);
+        for (n = 0; top_row(of, &top, n); n++) {
+                u = top.item[n];
+                fprintf(of, "%3.01fms", to_ms(u->total));
+                svg_wait_amount(of, u->wait);
+                svg_io_amounts(of, ", ", u->read_bytes, u->write_bytes);
                 fprintf(of, " - <![CDATA[%s]]> (%d %s)</text>\n",
-                        top[n]->unit,
-                        top[n]->processes,
-                        top[n]->processes == 1 ? "process" : "processes");
+                        u->unit, u->processes, u->processes == 1 ? "process" : "processes");
         }
 }
 
 /* The processes that had the most read from or written to disk for them: who the IO graphs'
  * bursts were for. */
 static void svg_top_ten_io(FILE *of, struct ps_struct *ps_first) {
-        struct ps_struct *top[10] = {};
-        struct ps_struct *ps;
-        int n, m;
+        struct top top = {};
+        struct ps_struct *ps = ps_first;
+        const struct ps_struct *p;
+        size_t n;
 
-        ps = ps_first;
-        while ((ps = get_next_ps(ps, ps_first))) {
-                uint64_t io = ps_read_bytes(ps) + ps_write_bytes(ps);
-
-                if (io == 0)
-                        continue;
-
-                for (n = 0; n < (int) ELEMENTSOF(top); n++) {
-                        if (top[n] && io <= ps_read_bytes(top[n]) + ps_write_bytes(top[n]))
-                                continue;
-                        for (m = ELEMENTSOF(top) - 1; m > n; m--)
-                                top[m] = top[m-1];
-                        top[n] = ps;
-                        break;
-                }
-        }
+        while ((ps = get_next_ps(ps, ps_first)))
+                top_put(&top, ps, (double) ps_read_bytes(ps) + ps_write_bytes(ps));
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top disk I/O:</text>\n");
-        for (n = 0; n < (int) ELEMENTSOF(top) && top[n]; n++) {
-                fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">", 20 + (n * 13));
-                svg_io_amounts(of, "", ps_read_bytes(top[n]), ps_write_bytes(top[n]));
-                fprintf(of, " - <![CDATA[%s]]> [%d]</text>\n", top[n]->name, top[n]->pid);
+        for (n = 0; top_row(of, &top, n); n++) {
+                p = top.item[n];
+                svg_io_amounts(of, "", ps_read_bytes(p), ps_write_bytes(p));
+                fprintf(of, " - <![CDATA[%s]]> [%d]</text>\n", p->name, p->pid);
         }
 }
 
 static void svg_top_ten_pss(FILE *of, struct ps_struct *ps_first) {
-        struct ps_struct *top[10];
-        struct ps_struct emptyps = {};
-        struct ps_struct *ps;
-        int n, m;
+        struct top top = {};
+        struct ps_struct *ps = ps_first;
+        const struct ps_struct *p;
+        size_t n;
 
-        for (n = 0; n < (int) ELEMENTSOF(top); n++)
-                top[n] = &emptyps;
-
-        /* walk all ps's and setup ptrs */
-        ps = ps_first;
-        while ((ps = get_next_ps(ps, ps_first))) {
-                for (n = 0; n < 10; n++) {
-                        if (ps->pss_max <= top[n]->pss_max)
-                                continue;
-
-                        /* cascade insert */
-                        for (m = 9; m > n; m--)
-                                top[m] = top[m-1];
-                        top[n] = ps;
-                        break;
-                }
-        }
+        while ((ps = get_next_ps(ps, ps_first)))
+                top_put(&top, ps, ps->pss_max);
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top PSS consumers:</text>\n");
-        for (n = 0; n < 10 && top[n] != &emptyps; n++)
-                fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">%dK - <![CDATA[%s]]> [%d]</text>\n",
-                        20 + (n * 13),
-                        top[n]->pss_max,
-                        top[n]->name,
-                        top[n]->pid);
+        for (n = 0; top_row(of, &top, n); n++) {
+                p = top.item[n];
+                fprintf(of, "%dK - <![CDATA[%s]]> [%d]</text>\n", p->pss_max, p->name, p->pid);
+        }
 }
 
 int svg_do(FILE *of,
