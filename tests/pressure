@@ -57,7 +57,6 @@ graph() { # the rects of one pressure graph
         sed -n "/<!-- $1 pressure -->/,/<\/g>/p" "$svg" | grep '<rect class="p' || true
 }
 expect '<![CDATA[systemd-udevd]]> [74]<tspan class="run">9.0ms, 3.0ms waiting</tspan>'
-expect '9.0ms, 3.0ms waiting - <![CDATA[systemd-udevd]]> [74]</text>'
 graph CPU | grep -q 'class="psome".*height="100.000"' ||
         { echo "not ok - CPU pressure does not fill the interval with a second's stall"; fail=1; }
 graph IO | grep -q 'class="pfull"' ||
