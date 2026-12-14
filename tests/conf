@@ -3,7 +3,9 @@
 # /etc, /run, /usr/local/lib and /usr/lib's systemd/bootchart.conf.d, sorted by file name
 # whatever the directory, the latest name winning. Of files with the same name, only the one in
 # the first of those directories is read, and a link to /dev/null there hides the others. A
-# value that does not parse leaves the one before it, and the command line has the last word.
+# value that does not parse leaves the one before it, and a line that does not parse is ignored:
+# the lines and files after it are still read. A drop-in whose name starts with a dot is not read.
+# The command line has the last word.
 # The chart's header names every setting the sampler ran with.
 #
 # The files are where the binary looks for them, on tmpfs in a mount namespace of the test's own.
@@ -172,13 +174,34 @@ chart "a value that does not parse leaves the one before" "$out"
 expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 ScaleX=2.000000 ScaleY=3.000000 \
         "Output=$out" Init=/sbin/init ControlGroup=1
 
-# A line without "=" ends the file it is in and every file after it (#33).
 reset
 put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" \
-        "ScaleX=2" "no equals sign" "ScaleY=3"
-put $etc/10-later.conf "[Bootchart]" "Cmdline=yes"
-chart "a line without =" "$out"
-expect ScaleX=2.000000 ScaleY=20.000000 Cmdline=0
+        "ScaleX=2" "no equals sign" "ScaleY=3" "[Bootchart" "Filter=no"
+put $etc/10-bad.conf "[Bootchart]" "no equals sign" "Cmdline=yes" "[Bootchart" "PerCPU=yes"
+put $usr/20-later.conf "[Bootchart]" "ControlGroup=yes"
+chart "a line that does not parse is ignored, not the lines and files after it" "$out"
+expect ScaleX=2.000000 ScaleY=3.000000 Filter=0 Cmdline=1 PerCPU=1 ControlGroup=1
+for at in "$main:7" "$main:9" $etc/10-bad.conf:2 $etc/10-bad.conf:4; do
+        grep -qF "[$at]" "$d/log" || { echo "not ok - $case: no warning for $at"; cat "$d/log"; fail=1; }
+done
+
+reset
+put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
+put $etc/10-etc.conf "[Bootchart]" "ScaleX=1"
+put $local/20-local.conf "[Bootchart]" "ScaleY=2"
+put $usr/30-usr.conf "[Bootchart]" "Cmdline=yes"
+rmdir $run
+chart "a missing directory hides none after it" "$out"
+mkdir $run
+expect ScaleX=1.000000 ScaleY=2.000000 Cmdline=1
+
+reset
+put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
+put $etc/.10-hidden.conf "[Bootchart]" "ScaleX=9"
+put $usr/.20-hidden.conf "[Bootchart]" "Cmdline=yes"
+put $usr/30-shown.conf "[Bootchart]" "ScaleY=2"
+chart "a hidden drop-in is not read" "$out"
+expect ScaleX=100.000000 Cmdline=0 ScaleY=2.000000
 
 reset
 put "$main" "[Bootchart]" "Samples=9" "Frequency=10" "Relative=no" "Filter=yes" "Output=$d/elsewhere" \
