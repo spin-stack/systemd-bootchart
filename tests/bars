@@ -3,9 +3,10 @@
 # the samples that saw it; one that started while the chart ran begins an interval before the
 # sample that first saw it. Over each interval a blue bar rises from the row's bottom and a yellow
 # one hangs from its top, as tall as the share of the interval it ran or waited, never taller than
-# the row, so they add up to the CPU and wait in its label; an orange strip along the row's bottom
-# marks the intervals in which it read or wrote. A short bar has its label just after it, a dashed
-# line joins its row to its parent's bar, and the header counts what was not drawn.
+# the row, so they add up to the CPU and wait in its label. An interval in which it ran and waited
+# less than a tenth of the time gets no bars. An orange strip along the row's bottom marks the
+# intervals in which it read or wrote. A short bar has its label just after it, a dashed line joins
+# its row to its parent's bar, and the header counts what was not drawn.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -34,6 +35,8 @@ put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n"
 process 1 0 systemd 1000000 0 0 0
 process 70 1 before 85000000 40000000 50000000 0
 process 90 1 busy 0 0 0 0
+# idle does not run while the chart runs, so it is filtered
+process 60 1 idle 4000000 0 0 0
 
 timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
 sampler=$!
@@ -83,13 +86,19 @@ def drawn(cls, pid):
     return [(x, y, w, h) for c, x, y, w, h in rects if c == cls and top <= y < top + sy]
 def area_ms(cls, pid):
     return sum(w * h for _, _, w, h in drawn(cls, pid)) / (sx * sy) * 1000
+def landed_in(pid):
+    """the intervals in which pid's amounts may have landed: born's first, or for the others one
+    that ends by the sample that first saw born, which the fixture made after it updated them"""
+    if pid == 80:
+        return [(seen[80]["first_seen"] - interval, seen[80]["first_seen"])]
+    return [(a, b) for a, b in zip(times, times[1:]) if b <= seen[80]["first_seen"] + 0.0001]
 def interval_of(x, w):
     """the interval between two samples, or before born's first, that a bar spans"""
     return any(near(x, a * sx) and near(x + w, b * sx) for a, b in zip(times, times[1:])) or \
            near(x + w, seen[80]["first_seen"] * sx) and near(w, interval * sx)
 
 processes, filtered = map(int, re.search(r"([0-9]+) processes, ([0-9]+) filtered", svg).groups())
-check(sorted(rows) == [1, 70, 80, 90] and processes - filtered == len(rows),
+check(sorted(rows) == [1, 70, 80, 90] and (processes, filtered) == (5, 1),
       "drawn %s, while the header says %d processes, %d filtered" % (sorted(rows), processes, filtered))
 check(sorted(r["top"] for r in rows.values()) == [n * sy for n in range(len(rows))],
       "rows start at %s, not %s" % (sorted(r["top"] for r in rows.values()), [n * sy for n in range(len(rows))]))
@@ -106,10 +115,18 @@ for pid, row in rows.items():
           "%d's bar spans x %.3f..%.3f y %.3f..%.3f, not %.3f..%.3f, %.3f..%.3f" %
           (pid, x, x + w, y, y + h, start, seen[pid]["last_seen"] * sx, top, bottom))
     check(near(row["label_x"], x + w + 5), "%d's label is at x %.3f, not 5 px after its bar ends at %.3f" % (pid, row["label_x"], x + w))
+    # each amount landed in one interval, which is drawn unless it ran and waited less than a tenth of it
+    most = max(row["cpu"], row["wait"]) / 1000
+    stretched = [(a, b) for a, b in landed_in(pid) if 0.1 * (b - a) > most]
+    none = area_ms("cpu", pid) == 0 and area_ms("wait", pid) == 0
     for what in ("cpu", "wait") if pid != 90 else ():
-        check(abs(area_ms(what, pid) - row[what]) <= 0.05 * row[what] + 0.01,
+        check(abs(area_ms(what, pid) - row[what]) <= 0.05 * row[what] + 0.01 or none and stretched,
               "%d's %s bars add up to %.2f ms, its label says %.2f" % (pid, what, area_ms(what, pid), row[what]))
     for bx, by, bw, bh in drawn("cpu", pid):
+        waits = [h for x, _, w, h in drawn("wait", pid) if near(x, bx) and near(w, bw)]
+        check(len(waits) == 1 and max(bh, waits[0]) >= 0.1 * sy - 0.01,
+              "%d's bars over x %.3f..%.3f are %.3f px of CPU and %s px of wait, not one of each with one at least a tenth of the row" %
+              (pid, bx, bx + bw, bh, waits))
         check(near(by + bh, bottom) and bh <= sy, "%d's CPU bar spans y %.3f..%.3f, not up from the row's bottom %.3f" % (pid, by, by + bh, bottom))
         check(interval_of(bx, bw), "%d's CPU bar spans x %.3f..%.3f, not one interval" % (pid, bx, bx + bw))
     for bx, by, bw, bh in drawn("wait", pid):
@@ -120,7 +137,7 @@ for pid, row in rows.items():
     for ix, iy, iw, ih in strips:
         cpu = drawn("cpu", pid)
         check(near(iy, bottom - 3) and near(ih, 3), "%d's io strip spans y %.3f..%.3f, not the row's bottom 3 px" % (pid, iy, iy + ih))
-        check(len(cpu) == 1 and near(ix, cpu[0][0]) and near(iw, cpu[0][2]),
+        check(interval_of(ix, iw) and (len(cpu) == 1 and near(ix, cpu[0][0]) and near(iw, cpu[0][2]) or not cpu and stretched),
               "%d's io strip spans x %.3f..%.3f, not the interval it ran and read or wrote in, %s" % (pid, ix, ix + iw, cpu))
 
 check(rows[90]["label"] == "1.500s, 1000.0ms waiting", "a second and a half of CPU is labelled %r" % rows[90]["label"])
