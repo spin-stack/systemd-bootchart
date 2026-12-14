@@ -228,8 +228,8 @@
         <filename>bootchart-<replaceable>date</replaceable>.svg</filename>
         it writes <filename>bootchart-<replaceable>date</replaceable>.json</filename>,
         the chart's numbers for a program to read: the system's cumulative
-        counters at every sample, and every process's totals. Its layout is
-        described at the top of <filename>src/json.c</filename>.</para></listitem>
+        counters at every sample, and what every process did while the
+        chart ran. Its layout is described at the top of <filename>src/json.c</filename>.</para></listitem>
       </varlistentry>
 
       <varlistentry>

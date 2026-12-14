@@ -9,8 +9,10 @@ trap 'rm -rf "$d"' EXIT
 proc=$d/proc
 mkdir -p "$proc" "$d/out"
 
+# in place, never truncated: a sample that reads while a file is rewritten sees the old text or
+# the new, never an empty file. Every rewrite below is as long as the text it replaces or longer.
 put() {
-        printf "$2" > "$proc/$1"
+        printf "$2" 1<> "$proc/$1"
 }
 
 process() { # pid comm unit runtime-ns read-bytes write-bytes pss-kb [waittime-ns]
@@ -28,9 +30,11 @@ process() { # pid comm unit runtime-ns read-bytes write-bytes pss-kb [waittime-n
 put vmstat "pgpgin 0\npgpgout 0\n"
 put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n"
 process 1 systemd init.scope 0 0 0 0
-# eleven that start idle, and one that stays so
+# eleven that start idle, in the unit each ends in, and one that stays so
 for i in $(seq 1 11); do
-        process $((100 + i)) p$i u$i.service 0 0 0 0
+        unit=u$i.service
+        [ $i -gt 9 ] && unit=u9.service
+        process $((100 + i)) p$i $unit 0 0 0 0
 done
 process 200 idle idle.service 0 0 0 0
 
