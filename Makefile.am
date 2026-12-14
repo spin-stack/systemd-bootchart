@@ -78,7 +78,8 @@ EXTRA_DIST = \
 	tests/json \
 	tests/header \
 	tests/before-proc \
-	tests/io-graphs
+	tests/io-graphs \
+	tests/before-chart
 
 MANPAGES = man/bootchart.conf.5 man/systemd-bootchart.1
 MANPAGES_ALIAS = man/bootchart.conf.d.5
@@ -210,7 +211,8 @@ TESTS = \
 	tests/json \
 	tests/header \
 	tests/before-proc \
-	tests/io-graphs
+	tests/io-graphs \
+	tests/before-chart
 
 substitutions = \
 	'|rootlibexecdir=$(rootlibexecdir)|'
