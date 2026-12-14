@@ -58,11 +58,10 @@ AC_CHECK_SIZEOF(rlim_t,,[
 	#include <sys/resource.h>
 ])
 
-AC_CHECK_DECLS([gettid, getrandom], [], [], [[
+AC_CHECK_DECLS([gettid], [], [], [[
 #include <sys/types.h>
 #include <unistd.h>
 #include <sys/mount.h>
-#include <linux/random.h>
 ]])
 
 AC_ARG_WITH(libsystemd,

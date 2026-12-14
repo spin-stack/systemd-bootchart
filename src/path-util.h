@@ -76,5 +76,3 @@ bool path_equal(const char *a, const char *b) _pure_;
                 }                                                       \
                 _ret;                                                   \
         })
-
-char *file_in_same_dir(const char *path, const char *filename);

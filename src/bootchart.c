@@ -126,7 +126,7 @@ static void parse_conf(void) {
 
         config_parse_many(PKGSYSCONFDIR "/bootchart.conf",
                           CONF_PATHS_NULSTR("systemd/bootchart.conf.d"),
-                          NULL, config_item_table_lookup, items, true, NULL);
+                          config_item_table_lookup, items, NULL);
 
         if (init != NULL)
                 strscpy(arg_init_path, sizeof(arg_init_path), init);

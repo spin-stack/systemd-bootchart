@@ -134,7 +134,6 @@ static inline bool _pure_ in_charset(const char *s, const char* charset) {
 char *ellipsize_mem(const char *s, size_t old_length_bytes, size_t new_length_columns, unsigned percent);
 char *ellipsize(const char *s, size_t length, unsigned percent);
 
-bool nulstr_contains(const char*nulstr, const char *needle);
 
 char* strshorten(char *s, size_t l);
 
