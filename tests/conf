@@ -172,7 +172,7 @@ chart "a value that does not parse leaves the one before" "$out"
 expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 ScaleX=2.000000 ScaleY=3.000000 \
         "Output=$out" Init=/sbin/init ControlGroup=1
 
-# A line without "=" ends the file it is in and every file after it.
+# A line without "=" ends the file it is in and every file after it (#33).
 reset
 put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" \
         "ScaleX=2" "no equals sign" "ScaleY=3"
