@@ -857,7 +857,6 @@ static void svg_do_initcall(FILE *of, struct list_sample_data *head, int count_o
 
         while (!feof(f)) {
                 int c;
-                int z = 0;
                 char l[256];
                 char *p;
 
@@ -880,10 +879,8 @@ static void svg_do_initcall(FILE *of, struct list_sample_data *head, int count_o
                                 continue;
                 }
 
-                /* chop the +0xXX/0xXX stuff */
-                while(func[z] != '+')
-                        z++;
-                func[z] = 0;
+                /* chop the +0xXX/0xXX stuff, which a name may not have */
+                func[strcspn(func, "+")] = '\0';
 
                 if (count_only) {
                         /* filter out irrelevant stuff */

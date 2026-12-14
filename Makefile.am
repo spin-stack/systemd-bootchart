@@ -79,6 +79,7 @@ EXTRA_DIST = \
 	tests/header \
 	tests/before-proc \
 	tests/io-graphs \
+	tests/initcall \
 	tests/before-chart
 
 MANPAGES = man/bootchart.conf.5 man/systemd-bootchart.1
@@ -212,6 +213,7 @@ TESTS = \
 	tests/header \
 	tests/before-proc \
 	tests/io-graphs \
+	tests/initcall \
 	tests/before-chart
 
 substitutions = \
