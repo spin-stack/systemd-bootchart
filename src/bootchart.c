@@ -515,11 +515,9 @@ int main(int argc, char *argv[]) {
                         req.tv_sec = (time_t)(timeleft / 1000000000.0);
                         req.tv_nsec = (long)(timeleft - (req.tv_sec * 1000000000.0));
 
+                        /* SIGHUP interrupts it and ends the chart with this sample */
                         res = nanosleep(&req, NULL);
-                        if (res) {
-                                if (errno == EINTR)
-                                        /* caught signal, probably HUP! */
-                                        break;
+                        if (res && errno != EINTR) {
                                 log_error_errno(errno, "nanosleep() failed: %m");
                                 return EXIT_FAILURE;
                         }
