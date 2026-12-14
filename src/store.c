@@ -232,6 +232,40 @@ const char *ps_unit(const struct ps_struct *ps) {
         return *p ? p : ps->cgroup;
 }
 
+/* The sample a process's amounts count from. One that started while the chart ran did all it
+ * did in the chart, counted from the zero sample it starts with. One already running when the
+ * chart began brings counters from before it, as a boot's kworker brings its CPU from before
+ * PID 1: its amounts count from the first sample that read them, as its bars are drawn. */
+static const struct ps_sched_struct *ps_counted_from(const struct ps_struct *ps) {
+        return ps->born_in_chart || !ps->first->next ? ps->first : ps->first->next;
+}
+
+/* A process's counters sum its live threads, so one that loses a thread can count less than when
+ * the chart first read it; it then did nothing the chart can tell, not less than nothing. */
+static double since(double last, double from) {
+        return last > from ? last - from : 0;
+}
+
+double ps_cpu_ns(const struct ps_struct *ps) {
+        return since(ps->last->runtime, ps_counted_from(ps)->runtime);
+}
+
+double ps_wait_ns(const struct ps_struct *ps) {
+        return since(ps->last->waittime, ps_counted_from(ps)->waittime);
+}
+
+uint64_t ps_read_bytes(const struct ps_struct *ps) {
+        uint64_t last = ps->last->read_bytes, from = ps_counted_from(ps)->read_bytes;
+
+        return last > from ? last - from : 0;
+}
+
+uint64_t ps_write_bytes(const struct ps_struct *ps) {
+        uint64_t last = ps->last->write_bytes, from = ps_counted_from(ps)->write_bytes;
+
+        return last > from ? last - from : 0;
+}
+
 static void garbage_collect_dead_processes(struct ps_struct *ps_first) {
         struct ps_struct *ps;
         struct ps_struct *ps_next;
@@ -363,6 +397,8 @@ int log_sample(DIR *proc,
         int procfd;
         int taskfd = -1;
         static int *pids = NULL;
+        /* a sample has seen processes: as PID 1, the sampler starts before /proc is mounted */
+        static bool seen_processes = false;
         static size_t pids_allocated = 0;
         int n_pids, i;
 
@@ -494,6 +530,7 @@ schedstat_next:
 
                         ps = *ps_next;
                         ps->pid = pid;
+                        ps->born_in_chart = seen_processes;
                         ps->schedstat = -1;
 
                         ps->sample = new0(struct ps_sched_struct, 1);
@@ -655,10 +692,6 @@ schedstat_next:
                         }
                 }
 
-                /* after its threads', which the main thread's schedstat leaves out */
-                ps->total = (ps->last->runtime - ps->first->runtime)
-                            / 1000000000.0;
-
                 /* A process reads, writes, execs and moves only while it runs, so what it did
                  * since the last sample is read only when it ran since. */
                 ps->sample->read_bytes = ps->sample->prev->read_bytes;
@@ -715,6 +748,8 @@ next:
         }
 
         garbage_collect_dead_processes(ps_first);
+        if (ps_first->next_ps)
+                seen_processes = true;
 
         return 0;
 }

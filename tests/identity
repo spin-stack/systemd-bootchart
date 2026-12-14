@@ -34,15 +34,21 @@ process 70 1 9 "1:name=systemd:/init.scope\n0::/\n" 1000000
 process 71 1 sshd "1:name=systemd:/system.slice/ssh.service\n" 2000000
 # a comm with a space and a parenthesis, which /proc/PID/stat does not quote
 process 72 1 "Web (Content" "0::/user.slice/user-0.slice/session-1.scope\n" 2000000
-# an executor that exits before it is seen again
-process 73 1 9 "0::/system.slice/systemd-user-sessions.service\n" 1000000
-ln -s /usr/lib/systemd/systemd-executor "$proc/73/exe"
 process 74 1 "(systemctl)" "0::/init.scope\n" 2000000
 process 75 1 e2scrub "0::/system.slice/e2scrub_reap.service\n" 2000000
 
 timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 100 -n 50 &
 sampler=$!
-sleep 0.2
+sleep 0.1
+# an executor that starts while the chart runs and exits still named after its descriptor
+# whole, as a process appears: a sample between its files would name it before its exe link exists
+real=$proc
+proc=$d/staging
+process 73 1 9 "0::/system.slice/systemd-user-sessions.service\n" 1000000
+ln -s /usr/lib/systemd/systemd-executor "$proc/73/exe"
+mv "$proc/73" "$real/73"
+proc=$real
+sleep 0.1
 put 62/comm "systemd-journal\n"
 put 62/cgroup "0::/system.slice/systemd-journald.service\n"
 put 62/schedstat "3000000 0 2\n"

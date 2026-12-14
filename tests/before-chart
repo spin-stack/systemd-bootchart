@@ -1,0 +1,52 @@
+#! /bin/sh
+# A process already running when the chart begins brings counters from before it: a boot's
+# kworker can hold 85 ms of CPU from before PID 1. The chart draws what each process did while it
+# ran, and the process's label, the top lists and the JSON say the same amounts: here 1 ms of CPU,
+# 2 ms waiting and 3 MB read, not what the counters held when the chart first saw the process.
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc/1/task" "$d/out"
+
+put() {
+        printf "$2" > "$proc/$1"
+}
+
+put vmstat "pgpgin 0\npgpgout 0\n"
+put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n"
+put 1/comm "kworker\n"
+put 1/stat "1 (kworker) S 0 0 0\n"
+put 1/cgroup "0::/\n"
+put 1/cmdline ""
+put 1/schedstat "85000000 40000000 10\n"
+put 1/io "read_bytes: 50000000\nwrite_bytes: 0\n"
+# a worker whose second thread, 50 ms of CPU before the chart, exits while it runs
+mkdir -p "$proc/2/task/2" "$proc/2/task/3"
+put 2/comm "worker\n"
+put 2/stat "2 (worker) S 1 0 0\n"
+put 2/cgroup "0::/\n"
+put 2/schedstat "1000000 0 1\n"
+put 2/task/3/schedstat "50000000 0 1\n"
+
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 30 &
+sampler=$!
+sleep 0.15
+# io before schedstat: the sampler reads io in the sample that sees the process ran
+put 1/io "read_bytes: 53000000\nwrite_bytes: 0\n"
+put 1/schedstat "86000000 42000000 11\n"
+rm -r "$proc/2/task/3"
+wait $sampler
+
+svg=$(echo "$d"/out/*.svg)
+json=$(echo "$d"/out/*.json)
+fail=0
+expect() { # file text
+        grep -qF -- "$2" "$1" || { echo "not ok - no $2"; fail=1; }
+}
+expect "$svg" '<![CDATA[kworker]]> [1]<tspan class="run">1.0ms, 2.0ms waiting, 3.0MB read</tspan>'
+expect "$json" '"cpu_ns": 1000000, "wait_ns": 2000000, "read_bytes": 3000000,'
+# it ran nothing the chart can tell, not less than nothing
+grep -q '"pid": 2,.*"cpu_ns": 0, "wait_ns": 0,' "$json" || { echo "not ok - the worker that lost a thread has $(grep -o '"pid": 2,.*"cpu_ns": [-0-9]*' "$json" | sed 's/.*cpu_ns/cpu_ns/')"; fail=1; }
+[ $fail -eq 0 ] || { grep -F '[1]<tspan' "$svg"; grep -o '"cpu_ns[^}]*' "$json"; }
+exit $fail

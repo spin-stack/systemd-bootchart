@@ -123,10 +123,10 @@ int json_do(FILE *of,
                         "\"read_bytes\": %" PRIu64 ", \"write_bytes\": %" PRIu64 ", \"pss_max_kb\": %d}",
                         ps->first->sampledata->sampletime - graph_start,
                         ps->last->sampledata->sampletime - graph_start,
-                        ps->last->runtime - ps->first->runtime,
-                        ps->last->waittime - ps->first->waittime,
-                        ps->last->read_bytes,
-                        ps->last->write_bytes,
+                        ps_cpu_ns(ps),
+                        ps_wait_ns(ps),
+                        ps_read_bytes(ps),
+                        ps_write_bytes(ps),
                         ps->pss_max);
                 sep = ",\n";
         }
