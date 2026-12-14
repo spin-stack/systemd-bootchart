@@ -197,14 +197,16 @@ refused() { # case file-lines args...
         [ -z "$2" ] || put "$main" "[Bootchart]" "$2"
         rm -rf "$out"
         mkdir -p "$out"
-        if timeout 30 ./systemd-bootchart --proc "$proc" -r -o "$out" $3 > "$d/log" 2>&1 ||
-           [ -n "$(ls "$out")" ] || grep -qE "Sanitizer|runtime error" "$d/log"; then
+        status=0
+        timeout 30 ./systemd-bootchart --proc "$proc" -r -o "$out" $3 > "$d/log" 2>&1 || status=$?
+        if [ $status != 1 ] || [ -n "$(ls "$out")" ] || grep -qE "Sanitizer|runtime error" "$d/log"; then
                 echo "not ok - $1 is not refused"
                 cat "$d/log"
                 fail=1
         fi
 }
 refused "Frequency=0" "Frequency=0" "-n 2"
+refused "-f -1" "" "-n 2 -f -1"
 refused "Samples=0" "Samples=0" "-f 100"
 refused "-n 0" "" "-n 0 -f 100"
 refused "-n -1" "" "-n -1 -f 100"
