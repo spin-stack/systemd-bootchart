@@ -1258,7 +1258,7 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 for (m = 0; m < (int) ELEMENTSOF(top); m++) {
                         int k;
 
-                        if (top[m] && units[n].total <= top[m]->total)
+                        if (units[n].total <= (top[m] ? top[m]->total : 0))
                                 continue;
                         for (k = ELEMENTSOF(top) - 1; k > m; k--)
                                 top[k] = top[k-1];
@@ -1337,7 +1337,7 @@ static void svg_top_ten_pss(FILE *of, struct ps_struct *ps_first) {
         }
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top PSS consumers:</text>\n");
-        for (n = 0; n < 10; n++)
+        for (n = 0; n < 10 && top[n] != &emptyps; n++)
                 fprintf(of, "<text class=\"t3\" x=\"20\" y=\"%d\">%dK - <![CDATA[%s]]> [%d]</text>\n",
                         20 + (n * 13),
                         top[n]->pss_max,
