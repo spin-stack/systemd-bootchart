@@ -395,6 +395,17 @@ int main(int argc, char *argv[]) {
                  * beside the systemd it forked from. */
                 (void) prctl(PR_SET_NAME, "bootchart");
         }
+
+        /* The sampler keeps each process's files open from one sample to the next, as many as
+         * its limit lets it: raise the soft limit to the hard one, after init was exec'd. */
+        {
+                struct rlimit rl;
+
+                if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < rl.rlim_max) {
+                        rl.rlim_cur = rl.rlim_max;
+                        (void) setrlimit(RLIMIT_NOFILE, &rl);
+                }
+        }
         argv[0][0] = '@';
 
         schfd = open("/proc/sys/kernel/sched_schedstats", O_WRONLY);
@@ -523,8 +534,7 @@ int main(int argc, char *argv[]) {
         ps = ps_first;
         while (ps->next_running) {
                 ps = ps->next_running;
-                ps->schedstat = safe_close(ps->schedstat);
-                ps->smaps = safe_fclose(ps->smaps);
+                ps_close_files(ps);
         }
 
         if (!of) {

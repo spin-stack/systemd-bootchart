@@ -15,11 +15,12 @@ A real chart: [machine v20261214.01's boot](https://github.com/spin-stack/machin
 ## Install
 
 Each [release](https://github.com/spin-stack/systemd-bootchart/releases) has a static binary for
-amd64 and arm64. It runs on any Linux, whatever its libc, with nothing to build.
+amd64 and arm64. It runs on any Linux, whatever its libc, with nothing to build. For arm64,
+replace `amd64` below; for a given release, replace `latest/download` with `download/<tag>`.
 
 ```sh
-curl -LO https://github.com/spin-stack/systemd-bootchart/releases/download/<tag>/systemd-bootchart-linux-amd64
-curl -LO https://github.com/spin-stack/systemd-bootchart/releases/download/<tag>/SHA256SUMS
+curl -LO https://github.com/spin-stack/systemd-bootchart/releases/latest/download/systemd-bootchart-linux-amd64
+curl -LO https://github.com/spin-stack/systemd-bootchart/releases/latest/download/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 chmod +x systemd-bootchart-linux-amd64
 ```
@@ -87,7 +88,7 @@ e6852ff, its main today. None of these changes are in it.
 | | upstream | here |
 |---|---|---|
 | JSON | | `bootchart-DATE.json` beside each SVG: the system's counters per sample, and each process's name, unit, CPU, wait, disk and memory. Two boots are compared by numbers. |
-| Cost of a sample | Opened and closed every file it read under `/proc` on every sample. | Keeps them open and reads them again: p50 3975 to 2617 µs a sample on a host with about 490 processes ([#16](https://github.com/spin-stack/systemd-bootchart/issues/16)). |
+| Cost of a sample | Opened and closed every file it read under `/proc` on every sample. | Keeps them open and reads them again: p50 3975 to 2617 µs a sample on a host with about 490 processes ([#16](https://github.com/spin-stack/systemd-bootchart/issues/16)). CI fails if a file is opened twice. |
 
 **Fixed along the way:** an overflow on an initcall without an offset (#14), and `make check`
 never ending on a host up for more than an hour (#13).

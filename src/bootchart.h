@@ -79,6 +79,13 @@ struct list_sample_data {
         int counter;
 };
 
+/* a thread of a process, other than its main one */
+struct ps_thread {
+        int tid;
+        int schedstat;
+        bool seen;
+};
+
 /* process info */
 struct ps_struct {
         struct ps_struct *next_ps;      /* SLL pointer */
@@ -93,8 +100,13 @@ struct ps_struct {
         int ppid;
         char *cgroup;
 
-        /* cache fd's */
+        /* files kept open from one sample to the next */
         int schedstat;
+        int comm;
+        int io;
+        int cgroup_fd;
+        struct ps_thread *threads;
+        size_t n_threads, n_threads_allocated;
         FILE *smaps;
 
         /* used to garbage collect running process list*/
