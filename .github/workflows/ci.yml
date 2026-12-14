@@ -34,3 +34,7 @@ jobs:
         make -j
         make -j -k check
 
+
+    - name: tests/run's own lines
+      if: always()
+      run: cat tests/run.log /proc/uptime

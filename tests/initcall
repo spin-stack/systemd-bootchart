@@ -1,0 +1,42 @@
+#! /bin/sh
+# The kernel prints each initcall it timed, "initcall NAME+0xOFF/0xSIZE returned 0 after N usecs",
+# and the chart draws those that took a millisecond or more under the name without its offset.
+# A name printed without an offset is drawn whole.
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc/1/task/1" "$d/out" "$d/bin"
+
+# Without -r the chart starts at the kernel's boot, as wide as the host's uptime.
+uptime=`cut -d. -f1 /proc/uptime`
+if [ "$uptime" -ge 3600 ]; then
+        echo "SKIP: the host has been up ${uptime}s"
+        exit 77
+fi
+
+cat > "$d/bin/dmesg" <<'DMESG'
+#! /bin/sh
+echo "[    0.100000] initcall noffset_init returned 0 after 3000 usecs"
+echo "[    0.200000] initcall offset_init+0x0/0x10 returned 0 after 2000 usecs"
+DMESG
+chmod +x "$d/bin/dmesg"
+
+printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
+printf "systemd\n" > "$proc/1/comm"
+printf "1 (systemd) S 0 0 0\n" > "$proc/1/stat"
+printf "1000000 0 1\n" > "$proc/1/schedstat"
+
+PATH="$d/bin:$PATH" ./systemd-bootchart --proc "$proc" -o "$d/out" -f 10 -n 2
+
+svg=$(echo "$d"/out/*.svg)
+fail=0
+for name in noffset_init offset_init; do
+        if ! grep -q "^<!-- thread=\"$name\" " "$svg"; then
+                echo "not ok - the initcall $name is not drawn under its name"
+                fail=1
+        fi
+done
+[ $fail -eq 0 ] || grep '^<!-- thread=' "$svg"
+exit $fail
