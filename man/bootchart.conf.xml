@@ -55,6 +55,7 @@
     <para><filename>/etc/systemd/bootchart.conf</filename></para>
     <para><filename>/etc/systemd/bootchart.conf.d/*.conf</filename></para>
     <para><filename>/run/systemd/bootchart.conf.d/*.conf</filename></para>
+    <para><filename>/usr/local/lib/systemd/bootchart.conf.d/*.conf</filename></para>
     <para><filename>/usr/lib/systemd/bootchart.conf.d/*.conf</filename></para>
   </refsynopsisdiv>
 
@@ -102,7 +103,7 @@
       </varlistentry>
 
       <varlistentry>
-        <term><varname>Filter=no</varname></term>
+        <term><varname>Filter=yes</varname></term>
         <listitem><para>Configures whether the resulting graph should
         omit tasks that did not run while it was recorded, such as idle
         kernel threads. A process that used CPU time in any sample's
@@ -157,6 +158,11 @@
         </para></listitem>
       </varlistentry>
 
+      <varlistentry>
+        <term><varname>PerCPU=no</varname></term>
+        <listitem><para>If set to yes, draw a utilization graph for
+        each CPU below the overall one.</para></listitem>
+      </varlistentry>
       <varlistentry>
         <term><varname>Cmdline=no</varname></term>
         <listitem><para>Display the full command line of each process.
