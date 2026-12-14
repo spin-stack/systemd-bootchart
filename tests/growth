@@ -1,0 +1,66 @@
+#! /bin/sh
+# CI fails a branch whose area grew unless one of its commits says why, in a
+# "Grows: <area> <code|tests> <lines> <why>" trailer. Blank lines do not count, areas are apart,
+# so one that shrinks does not pay for another that grows, and a trailer it cannot read fails.
+set -e
+command -v git >/dev/null && command -v python3 >/dev/null || exit 77
+check=$(cd "${srcdir:-.}" && pwd)/.github/growth
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+cd "$d"
+git init -q -b main
+mkdir src tests
+seq 1 10 > src/store.c
+seq 1 10 > src/svg.c
+seq 1 10 > tests/io
+git add . && git commit -qm base
+
+fail=0
+expect() { # expect <exit status> <text in the output>, after branch's commits
+	set +e
+	out=$("$check" main branch)
+	got=$?
+	set -e
+	if [ "$got" != "$1" ] || ! printf '%s\n' "$out" | grep -qF -- "$2"; then
+		printf 'expected exit %s and "%s", got exit %s:\n%s\n\n' "$1" "$2" "$got" "$out"
+		fail=1
+	fi
+}
+branch() { git checkout -q -B branch main; }
+commit() { git add . && git commit -q --allow-empty -m change "$@"; }
+
+branch; printf 'a\n\nb\n  \nc\n' >> src/store.c; commit
+expect 1 'Grows: sampling code 3 <why>'
+commit -m 'Grows: sampling code 3 keeps the descriptors open'
+expect 0 'No area grew'
+
+branch; commit -m 'Grows: sampling code 2 the first half'
+printf 'a\nb\nc\n' >> src/store.c; commit -m 'Grows: sampling code 1 the second half'
+expect 0 'No area grew'
+
+branch; printf 'a\nb\nc\n' >> src/store.c; commit -m 'Grows: sampling code 2 not enough'
+expect 1 'Grows: sampling code 3 <why>'
+
+branch; printf 'a\nb\nc\n' >> tests/io; commit -m 'Grows: sampling code 3 the wrong area'
+expect 1 'Grows: tests tests 3 <why>'
+
+branch; sed -i 1,5d src/store.c; commit
+expect 0 'No area grew'
+printf 'a\n' >> src/svg.c; commit
+expect 1 'Grows: drawing code 1 <why>'
+
+branch; commit -m 'Grows: sampling code one more line'
+expect 1 "<lines> is a positive whole number, not 'one'"
+branch; commit -m 'Grows: store code 1 the file, not the area'
+expect 1 "no area 'store code'"
+branch; commit -m 'Grows: sampling code 1'
+expect 1 'expected Grows: <area> <code|tests> <lines> <why>'
+branch; commit -m 'grows: sampling code 1 in lower case'
+expect 1 "the key is spelled 'Grows:'"
+
+branch; mkdir new; printf 'x\n' > new/file; commit
+expect 1 'new/file: no area for this path'
+
+exit $fail
