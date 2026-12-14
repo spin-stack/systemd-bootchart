@@ -82,7 +82,6 @@ static int next_assignment(const char *unit,
                            unsigned section_line,
                            const char *lvalue,
                            const char *rvalue,
-                           bool relaxed,
                            void *userdata) {
 
         ConfigParserCallback func = NULL;
@@ -100,17 +99,9 @@ static int next_assignment(const char *unit,
         if (r < 0)
                 return r;
 
-        if (r > 0) {
-                if (func)
-                        return func(unit, filename, line, section, section_line,
-                                    lvalue, ltype, rvalue, data, userdata);
-
-                return 0;
-        }
-
-        /* Warn about unknown non-extension fields. */
-        if (!relaxed && !startswith(lvalue, "X-"))
-                log_syntax(unit, LOG_WARNING, filename, line, 0, "Unknown lvalue '%s' in section '%s'", lvalue, section);
+        if (r > 0 && func)
+                return func(unit, filename, line, section, section_line,
+                            lvalue, ltype, rvalue, data, userdata);
 
         return 0;
 }
@@ -119,14 +110,10 @@ static int next_assignment(const char *unit,
 static int parse_line(const char* unit,
                       const char *filename,
                       unsigned line,
-                      const char *sections,
                       ConfigItemLookup lookup,
                       const void *table,
-                      bool relaxed,
-                      bool allow_include,
                       char **section,
                       unsigned *section_line,
-                      bool *section_ignored,
                       char *l,
                       void *userdata) {
 
@@ -146,27 +133,8 @@ static int parse_line(const char* unit,
                 return 0;
 
         if (startswith(l, ".include ")) {
-                _cleanup_free_ char *fn = NULL;
-
-                /* .includes are a bad idea, we only support them here
-                 * for historical reasons. They create cyclic include
-                 * problems and make it difficult to detect
-                 * configuration file changes with an easy
-                 * stat(). Better approaches, such as .d/ drop-in
-                 * snippets exist.
-                 *
-                 * Support for them should be eventually removed. */
-
-                if (!allow_include) {
-                        log_syntax(unit, LOG_ERR, filename, line, 0, ".include not allowed here. Ignoring.");
-                        return 0;
-                }
-
-                fn = file_in_same_dir(filename, strstrip(l+9));
-                if (!fn)
-                        return -ENOMEM;
-
-                return config_parse(unit, fn, NULL, sections, lookup, table, relaxed, false, false, userdata);
+                log_syntax(unit, LOG_ERR, filename, line, 0, ".include not allowed here. Ignoring.");
+                return 0;
         }
 
         if (*l == '[') {
@@ -185,29 +153,9 @@ static int parse_line(const char* unit,
                 if (!n)
                         return -ENOMEM;
 
-                if (sections && !nulstr_contains(sections, n)) {
-
-                        if (!relaxed && !startswith(n, "X-"))
-                                log_syntax(unit, LOG_WARNING, filename, line, 0, "Unknown section '%s'. Ignoring.", n);
-
-                        free(n);
-                        *section = mfree(*section);
-                        *section_line = 0;
-                        *section_ignored = true;
-                } else {
-                        free(*section);
-                        *section = n;
-                        *section_line = line;
-                        *section_ignored = false;
-                }
-
-                return 0;
-        }
-
-        if (sections && !*section) {
-
-                if (!relaxed && !*section_ignored)
-                        log_syntax(unit, LOG_WARNING, filename, line, 0, "Assignment outside of section. Ignoring.");
+                free(*section);
+                *section = n;
+                *section_line = line;
 
                 return 0;
         }
@@ -230,41 +178,29 @@ static int parse_line(const char* unit,
                                *section_line,
                                strstrip(l),
                                strstrip(e),
-                               relaxed,
                                userdata);
 }
 
 /* Go through the file and parse each line */
-int config_parse(const char *unit,
-                 const char *filename,
-                 FILE *f,
-                 const char *sections,
-                 ConfigItemLookup lookup,
-                 const void *table,
-                 bool relaxed,
-                 bool allow_include,
-                 bool warn,
-                 void *userdata) {
+static int config_parse(const char *unit,
+                        const char *filename,
+                        ConfigItemLookup lookup,
+                        const void *table,
+                        void *userdata) {
 
         _cleanup_free_ char *section = NULL, *continuation = NULL;
-        _cleanup_fclose_ FILE *ours = NULL;
+        _cleanup_fclose_ FILE *f = NULL;
         unsigned line = 0, section_line = 0;
-        bool section_ignored = false;
         int r;
 
         assert(filename);
         assert(lookup);
 
+        f = fopen(filename, "re");
         if (!f) {
-                f = ours = fopen(filename, "re");
-                if (!f) {
-                        /* Only log on request, except for ENOENT,
-                         * since we return 0 to the caller. */
-                        if (warn || errno == ENOENT)
-                                log_full(errno == ENOENT ? LOG_DEBUG : LOG_ERR,
-                                         "Failed to open configuration file '%s': %m", filename);
-                        return errno == ENOENT ? 0 : -errno;
-                }
+                log_full(errno == ENOENT ? LOG_DEBUG : LOG_ERR,
+                         "Failed to open configuration file '%s': %m", filename);
+                return errno == ENOENT ? 0 : -errno;
         }
 
         fd_warn_permissions(filename, fileno(f));
@@ -285,11 +221,8 @@ int config_parse(const char *unit,
 
                 if (continuation) {
                         c = strappend(continuation, l);
-                        if (!c) {
-                                if (warn)
-                                        log_oom();
-                                return -ENOMEM;
-                        }
+                        if (!c)
+                                return log_oom();
 
                         continuation = mfree(continuation);
                         p = c;
@@ -310,11 +243,8 @@ int config_parse(const char *unit,
                                 continuation = c;
                         else {
                                 continuation = strdup(l);
-                                if (!continuation) {
-                                        if (warn)
-                                                log_oom();
-                                        return -ENOMEM;
-                                }
+                                if (!continuation)
+                                        return log_oom();
                         }
 
                         continue;
@@ -323,24 +253,17 @@ int config_parse(const char *unit,
                 r = parse_line(unit,
                                filename,
                                ++line,
-                               sections,
                                lookup,
                                table,
-                               relaxed,
-                               allow_include,
                                &section,
                                &section_line,
-                               &section_ignored,
                                p,
                                userdata);
                 free(c);
 
-                if (r < 0) {
-                        if (warn)
-                                log_warning_errno(r, "Failed to parse file '%s': %m",
-                                                  filename);
-                        return r;
-                }
+                if (r < 0)
+                        return log_warning_errno(r, "Failed to parse file '%s': %m",
+                                                 filename);
         }
 
         return 0;
@@ -409,10 +332,8 @@ oom:
 /* Parse the config file, then each one in the specified directories. */
 int config_parse_many(const char *conf_file,
                       const char *conf_file_dirs,
-                      const char *sections,
                       ConfigItemLookup lookup,
                       const void *table,
-                      bool relaxed,
                       void *userdata) {
         char **files;
         size_t n, i;
@@ -423,10 +344,10 @@ int config_parse_many(const char *conf_file,
                 return r;
 
         if (conf_file)
-                r = config_parse(NULL, conf_file, NULL, sections, lookup, table, relaxed, false, true, userdata);
+                r = config_parse(NULL, conf_file, lookup, table, userdata);
 
         for (i = 0; i < n && r >= 0; i++)
-                r = config_parse(NULL, files[i], NULL, sections, lookup, table, relaxed, false, true, userdata);
+                r = config_parse(NULL, files[i], lookup, table, userdata);
 
         files_free(files, n);
         return r;
