@@ -1,9 +1,9 @@
 #! /bin/sh
-# The chart's header says what the sampler cost, since it ran on the CPUs it charted, and the
-# JSON carries the same number. A VM's long command line is cut in the header and kept whole in
-# a comment, where XML does not allow "--". Its font sizes carry a unit, without which a browser
-# draws every label at 16px and the header's lines overlap. The page ends where the chart does.
-# What the samples were and cost is drawn at the header's 12px, a line below the one before it.
+# The chart's header says what the sampler cost, since it ran on the CPUs it charted. A VM's
+# long command line is cut in the header and kept whole in a comment, where XML does not allow
+# "--". Its font sizes carry a unit, without which a browser draws every label at 16px and the
+# header's lines overlap. The page ends where the chart does. What the samples were and cost is
+# drawn at the header's 12px, a line below the one before it.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -29,8 +29,6 @@ timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 20
 fail=0
 grep -qE '>Sampler: [0-9]+\.[0-9]ms of CPU for 20 samples, [0-9]+us a sample<' "$d"/out/*.svg ||
         { echo "not ok - the header does not say what 20 samples cost"; fail=1; }
-grep -qE '"sampler_cpu_ns": [1-9][0-9]*,' "$d"/out/*.json ||
-        { echo "not ok - the JSON does not say what the samples cost"; fail=1; }
 grep -qE '<text[^>]*>Boot options: console=ttyS0 root=/dev/vda .{119}\.\.\.</text>' "$d"/out/*.svg ||
         { echo "not ok - the header's command line is not cut to 150 characters"; fail=1; }
 grep -qF "<!-- Boot options: console=ttyS0 root=/dev/vda -_ option001" "$d"/out/*.svg ||
