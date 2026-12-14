@@ -81,6 +81,7 @@ EXTRA_DIST = \
 	tests/io-graphs \
 	tests/initcall \
 	tests/before-chart \
+	tests/exited-thread \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost \
@@ -203,6 +204,7 @@ TESTS = \
 	tests/io-graphs \
 	tests/initcall \
 	tests/before-chart \
+	tests/exited-thread \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost \
