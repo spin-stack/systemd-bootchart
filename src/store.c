@@ -359,10 +359,12 @@ void ps_close_files(struct ps_struct *ps) {
         }
 }
 
-/* The schedstat of the process's thread TID, opened once and kept. */
-static ssize_t thread_read_schedstat(int taskfd, struct ps_struct *ps, int tid, char *buf, size_t size) {
+/* Reads the schedstat of the process's thread TID, opened once and kept, into its record. A read
+ * that fails keeps the values last read. */
+static int thread_read_schedstat(int taskfd, struct ps_struct *ps, int tid) {
         struct ps_thread *t = NULL;
-        char name[64];
+        char name[64], buf[256];
+        long long rt, wt;
         size_t i;
 
         for (i = 0; i < ps->n_threads; i++)
@@ -380,22 +382,43 @@ static ssize_t thread_read_schedstat(int taskfd, struct ps_struct *ps, int tid, 
 
         t->seen = true;
         xsprintf(name, "%d/schedstat", tid);
-        return cached_read(taskfd, name, &t->schedstat, buf, size);
+        if (cached_read(taskfd, name, &t->schedstat, buf, sizeof(buf)) <= 0 ||
+            sscanf(buf, "%lld %lld", &rt, &wt) != 2)
+                return 0;
+
+        /* A thread's counters only grow: lower ones are a new thread's, which took the TID of
+         * one that exited since the last sample. */
+        if (rt < t->runtime || wt < t->waittime) {
+                ps->exited_runtime += t->runtime;
+                ps->exited_waittime += t->waittime;
+        }
+        t->runtime = rt;
+        t->waittime = wt;
+        return 0;
 }
 
-/* Closes the schedstat of each thread that has gone since the last sample. */
-static void threads_forget_unseen(struct ps_struct *ps) {
+/* Adds the process's threads to SAMPLE: each live one as last read, and what the exited ones had
+ * run. Each thread gone since the last sample has its schedstat closed and joins the exited. */
+static void threads_add(struct ps_struct *ps, struct ps_sched_struct *sample) {
         size_t i, n = 0;
 
         for (i = 0; i < ps->n_threads; i++) {
-                if (!ps->threads[i].seen) {
-                        cached_close(ps->threads[i].schedstat);
+                struct ps_thread *t = &ps->threads[i];
+
+                if (!t->seen) {
+                        ps->exited_runtime += t->runtime;
+                        ps->exited_waittime += t->waittime;
+                        cached_close(t->schedstat);
                         continue;
                 }
-                ps->threads[i].seen = false;
-                ps->threads[n++] = ps->threads[i];
+                t->seen = false;
+                sample->runtime += t->runtime;
+                sample->waittime += t->waittime;
+                ps->threads[n++] = *t;
         }
         ps->n_threads = n;
+        sample->runtime += ps->exited_runtime;
+        sample->waittime += ps->exited_waittime;
 }
 
 /* The sample a process's amounts count from. One that started while the chart ran did all it
@@ -406,8 +429,9 @@ static const struct ps_sched_struct *ps_counted_from(const struct ps_struct *ps)
         return ps->born_in_chart || !ps->first->next ? ps->first : ps->first->next;
 }
 
-/* A process's counters sum its live threads, so one that loses a thread can count less than when
- * the chart first read it; it then did nothing the chart can tell, not less than nothing. */
+/* A process one of whose threads execs takes that thread's counters for its main one's, which go,
+ * so it can count less than when the chart first read it; it then did nothing the chart can tell,
+ * not less than nothing. */
 static double since(double last, double from) {
         return last > from ? last - from : 0;
 }
@@ -818,8 +842,6 @@ schedstat_next:
                         }
                         FOREACH_DIRENT(ent, taskdir, break) {
                                 int tid = -1;
-                                long long delta_rt;
-                                long long delta_wt;
 
                                 if ((ent->d_name[0] < '0') || (ent->d_name[0] > '9'))
                                         continue;
@@ -829,28 +851,12 @@ schedstat_next:
                                 if (r < 0 || tid == pid)
                                         continue;
 
-                                /* Parse "/proc/[pid]/task/[tid]/schedstat" */
-                                s = thread_read_schedstat(taskfd, ps, tid, buf, sizeof(buf));
-                                if (s == -ENOMEM)
+                                if (thread_read_schedstat(taskfd, ps, tid) < 0)
                                         return log_oom();
-                                if (s <= 0)
-                                        continue;
-
-                                if (!sscanf(buf, "%s %s %*s", rt, wt))
-                                        continue;
-
-                                r = safe_atolli(rt, &delta_rt);
-                                if (r < 0)
-                                    continue;
-                                r = safe_atolli(wt, &delta_wt);
-                                if (r < 0)
-                                    continue;
-                                ps->sample->runtime  += delta_rt;
-                                ps->sample->waittime += delta_wt;
                         }
                 }
 
-                threads_forget_unseen(ps);
+                threads_add(ps, ps->sample);
 
                 /* A process reads, writes, execs and moves only while it runs, so what it did
                  * since the last sample is read only when it ran since. */

@@ -1,0 +1,57 @@
+#! /bin/sh
+# A process's CPU sums its main thread's schedstat and each of its threads'. A thread that exits
+# takes its counters with it, and the 5 ms it ran while the chart ran stay the process's: in its
+# label and in the JSON (#21). So do they when a new thread takes the exited one's TID before the
+# next sample and has run 1 ms by then.
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc/1/task/1" "$proc/1/task/2" "$proc/3/task/3" "$proc/3/task/4" "$d/out"
+
+put() {
+        printf "$2" > "$proc/$1"
+}
+
+# in place: the sampler keeps a thread's schedstat open, and a truncated file reads as nothing
+rewrite() {
+        printf "$2" 1<> "$proc/$1"
+}
+
+process() { # pid name
+        put "$1/comm" "$2\n"
+        put "$1/stat" "$1 ($2) S 0 0 0\n"
+        put "$1/cgroup" "0::/\n"
+        put "$1/cmdline" ""
+        put "$1/schedstat" "1000000 0 1\n"
+}
+
+put vmstat "pgpgin 0\npgpgout 0\n"
+put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n"
+process 1 worker
+put 1/task/2/schedstat "0000000 0 0\n"
+process 3 reuser
+put 3/task/4/schedstat "0000000 0 0\n"
+
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
+sampler=$!
+sleep 0.1
+rewrite 1/task/2/schedstat "5000000 0 1\n"
+rewrite 3/task/4/schedstat "5000000 0 1\n"
+sleep 0.1
+rm -r "$proc/1/task/2"
+rewrite 3/task/4/schedstat "1000000 0 1\n"
+wait $sampler
+
+svg=$(echo "$d"/out/*.svg)
+json=$(echo "$d"/out/*.json)
+fail=0
+expect() { # pid name label cpu_ns
+        grep -qF "<![CDATA[$2]]> [$1]<tspan class=\"run\">$3</tspan>" "$svg" ||
+                { echo "not ok - $2's label: $(grep -F "[$1]<tspan" "$svg")"; fail=1; }
+        grep -q "\"pid\": $1,.*\"cpu_ns\": $4," "$json" ||
+                { echo "not ok - $2's json: $(grep -o "\"pid\": $1,.*\"cpu_ns\": [-0-9]*" "$json")"; fail=1; }
+}
+expect 1 worker 5.0ms 5000000
+expect 3 reuser 6.0ms 6000000
+exit $fail
