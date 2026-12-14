@@ -1,0 +1,197 @@
+#! /bin/sh
+# bootchart.conf(5): the sampler reads its compiled-in bootchart.conf, then every *.conf in
+# /etc, /run, /usr/local/lib and /usr/lib's systemd/bootchart.conf.d, sorted by file name
+# whatever the directory, the latest name winning. Of files with the same name, only the one in
+# the first of those directories is read, and a link to /dev/null there hides the others. A
+# value that does not parse leaves the one before it, and the command line has the last word.
+# The chart's header names every setting the sampler ran with.
+#
+# The files are where the binary looks for them, on tmpfs in a mount namespace of the test's own.
+set -e
+
+if [ "$1" != --namespace ]; then
+        d=$(mktemp -d)
+        trap 'rm -rf "$d"' EXIT
+        if ! unshare -rm true 2>/dev/null; then
+                # CI must run it: a skip there would let the files' order go untested.
+                [ -z "$CI" ] || { echo "not ok - no mount namespace for the test"; exit 1; }
+                echo "SKIP: no unprivileged mount namespace here"
+                exit 77
+        fi
+        # The mounts end with the namespace, before the directory they were made in is removed.
+        unshare -rm sh "$0" --namespace "$d"
+        exit
+fi
+d=$2
+
+main=$(tr '\0' '\n' < ./systemd-bootchart | grep -x '/.*/bootchart\.conf' | sort -u)
+[ "$(echo "$main" | wc -l)" = 1 ] || { echo "not ok - no single bootchart.conf in the binary: $main"; exit 1; }
+etc=/etc/systemd/bootchart.conf.d
+run=/run/systemd/bootchart.conf.d
+local=/usr/local/lib/systemd/bootchart.conf.d
+usr=/usr/lib/systemd/bootchart.conf.d
+
+n=0
+fresh() { # directory: empty, on a tmpfs over the nearest directory that exists, whose other
+          # entries stay as links to what they were
+        a=$1
+        while [ -n "$a" ] && [ ! -d "$a" ]; do
+                a=${a%/*}
+        done
+        [ -n "$a" ] || { echo "not ok - no directory to lay $1 over"; exit 1; }
+        n=$((n + 1))
+        mkdir -p "$d/keep$n" "$d/new$n"
+        mount --rbind "$a" "$d/keep$n"
+        mount -t tmpfs fresh "$d/new$n"
+        if [ "$a" != "$1" ]; then
+                next=${1#"$a"/}
+                next=${next%%/*}
+                for e in "$d/keep$n"/* "$d/keep$n"/.[!.]*; do
+                        [ -e "$e" ] || [ -L "$e" ] || continue
+                        [ "${e##*/}" = "$next" ] || ln -s "$e" "$d/new$n/${e##*/}"
+                done
+        fi
+        mount --bind "$d/new$n" "$a"
+        mkdir -p "$1"
+}
+for dir in "${main%/*}" $etc $run $local $usr; do
+        fresh "$dir"
+done
+
+proc=$d/proc
+mkdir -p "$proc/1/task" "$proc/sys/kernel/random"
+printf 'pgpgin 0\npgpgout 0\n' > "$proc/vmstat"
+printf 'version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n' > "$proc/schedstat"
+printf '4096\n' > "$proc/sys/kernel/random/entropy_avail"
+printf 'console=ttyS0\n' > "$proc/cmdline"
+printf 'systemd\n' > "$proc/1/comm"
+printf '1 (systemd) S 0 0 0\n' > "$proc/1/stat"
+printf '0::/init.scope\n' > "$proc/1/cgroup"
+printf '5000000 0 1\n' > "$proc/1/schedstat"
+
+reset() {
+        for dir in $etc $run $local $usr; do
+                find "$dir" -mindepth 1 -delete
+        done
+        rm -f "$main"
+}
+
+put() { # file lines...
+        f=$1
+        shift
+        printf '%s\n' "$@" > "$f"
+}
+
+fail=0
+case=
+settings=
+chart() { # case out args...: the settings the chart's header names
+        case=$1
+        out=$2
+        shift 2
+        rm -rf "$out"
+        mkdir -p "$out"
+        if ! timeout 30 ./systemd-bootchart --proc "$proc" "$@" > "$d/log" 2>&1; then
+                echo "not ok - $case: the sampler failed"
+                cat "$d/log"
+                fail=1
+        fi
+        settings=$(sed -n 's/^<!-- \([A-Za-z]*=[^ ]*\) -->$/\1/p' "$out"/*.svg 2>/dev/null)
+}
+
+expect() { # setting=value...
+        for want in "$@"; do
+                printf '%s\n' "$settings" | grep -qxF -- "$want" || {
+                        echo "not ok - $case: want $want, got $(printf '%s\n' "$settings" | grep "^${want%%=*}=" || echo none)"
+                        fail=1
+                }
+        done
+}
+
+out=$d/out
+short="-n 2 -f 100 -r -o $out"
+
+reset
+chart "no file" "$out" $short
+expect Filter=1 PlotMemoryUsage=0 PlotEntropyGraph=0 ScaleX=100.000000 ScaleY=20.000000 \
+        ControlGroup=0 PerCPU=0 Cmdline=0
+
+reset
+put "$main" \
+        "# a comment" "; another" "" \
+        "[Bootchart]" \
+        "Samples=3" "Frequency = 50" "Relative=yes" "Filter=no" "Output=$out" \
+        "Init=//sbin//my-init/" "PlotMemoryUsage=yes" "PlotEntropyGraph=yes" "ScaleX=3.5" \
+        "ScaleY=7" "ControlGroup=yes" "PerCPU=yes" "Cmdline=yes" \
+        "Colour=red" \
+        "[Other]" "ScaleX=9"
+chart "every key from bootchart.conf" "$out"
+expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 "Output=$out" Init=/sbin/my-init \
+        PlotMemoryUsage=1 PlotEntropyGraph=1 ScaleX=3.500000 ScaleY=7.000000 ControlGroup=1 \
+        PerCPU=1 Cmdline=1
+
+reset
+put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" "ScaleX=1" "ScaleY=1"
+put $usr/40-vendor.conf "[Bootchart]" "ScaleX=4"
+put $local/30-local.conf "[Bootchart]" "ScaleX=3" "ScaleY=3"
+put $run/20-run.conf "[Bootchart]" "ScaleX=2" "ScaleY=2" "Cmdline=yes"
+put $etc/10-admin.conf "[Bootchart]" "ScaleX=1" "ScaleY=1" "Cmdline=no" "ControlGroup=yes"
+put $etc/99-backup.conf.bak "[Bootchart]" "ScaleX=99"
+put $etc/README "[Bootchart]" "ScaleX=99"
+mkdir $etc/98-dir.conf
+chart "drop-ins in name order, after bootchart.conf" "$out"
+expect ScaleX=4.000000 ScaleY=3.000000 Cmdline=1 ControlGroup=1
+
+reset
+put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
+put $etc/50-x.conf "[Bootchart]" "ScaleX=1"
+put $run/50-x.conf "[Bootchart]" "ScaleX=2" "Cmdline=yes"
+put $local/50-x.conf "[Bootchart]" "ScaleX=3" "Cmdline=yes"
+put $usr/50-x.conf "[Bootchart]" "ScaleX=4" "Cmdline=yes"
+put $run/60-y.conf "[Bootchart]" "ScaleY=2"
+put $local/60-y.conf "[Bootchart]" "ScaleY=3" "ControlGroup=yes"
+put $usr/60-y.conf "[Bootchart]" "ScaleY=4" "ControlGroup=yes"
+put $local/70-z.conf "[Bootchart]" "Filter=no"
+put $usr/70-z.conf "[Bootchart]" "Filter=yes" "PerCPU=yes"
+put $usr/80-vendor.conf "[Bootchart]" "PlotEntropyGraph=yes"
+ln -s /dev/null $etc/80-vendor.conf
+chart "a drop-in hides those of its name in later directories" "$out"
+expect ScaleX=1.000000 Cmdline=0 ScaleY=2.000000 ControlGroup=0 Filter=0 PerCPU=0 PlotEntropyGraph=0
+
+reset
+put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" \
+        "Filter=no" "ScaleX=2" "ScaleY=3" "Init=/sbin/init"
+put $etc/10-bad.conf "[Bootchart]" \
+        "Samples=many" "Frequency=fast" "Relative=maybe" "Filter=sometimes" "ScaleX=wide" \
+        "ScaleY=" "Output=relative/out" "Init=init" "ControlGroup=yes"
+chart "a value that does not parse leaves the one before" "$out"
+expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 ScaleX=2.000000 ScaleY=3.000000 \
+        "Output=$out" Init=/sbin/init ControlGroup=1
+
+# A line without "=" ends the file it is in and every file after it.
+reset
+put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" \
+        "ScaleX=2" "no equals sign" "ScaleY=3"
+put $etc/10-later.conf "[Bootchart]" "Cmdline=yes"
+chart "a line without =" "$out"
+expect ScaleX=2.000000 ScaleY=20.000000 Cmdline=0
+
+reset
+put "$main" "[Bootchart]" "Samples=9" "Frequency=10" "Relative=no" "Filter=yes" "Output=$d/elsewhere" \
+        "Init=/sbin/init" "PlotMemoryUsage=no" "PlotEntropyGraph=no" "ScaleX=9" "ScaleY=9" \
+        "ControlGroup=no" "PerCPU=no" "Cmdline=no"
+chart "the command line over the files" "$out" -n 3 -f 50 -r -F -o "$out" -i /sbin/other -p -e \
+        -x 2 -y 3 -c --per-cpu -C
+expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 "Output=$out" Init=/sbin/other \
+        PlotMemoryUsage=1 PlotEntropyGraph=1 ScaleX=2.000000 ScaleY=3.000000 ControlGroup=1 \
+        PerCPU=1 Cmdline=1
+
+reset
+put "$main" "[Bootchart]" "Frequency=0"
+if timeout 30 ./systemd-bootchart --proc "$proc" -n 2 -r -o "$out" > "$d/log" 2>&1 ||
+   ! grep -qF "Frequency needs to be > 0" "$d/log"; then
+        echo "not ok - Frequency=0 is not refused"
+        fail=1
+fi
+
+exit $fail

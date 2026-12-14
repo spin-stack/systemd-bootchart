@@ -26,6 +26,10 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install autoconf automake libtool pkg-config gcc llvm clang strace
+        # tests/conf writes bootchart.conf where the binary reads it, in a mount namespace
+        if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+                sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
 
     - name: ${{ format('Build check ({0})', env.CC) }}
       run: |
