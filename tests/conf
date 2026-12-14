@@ -131,16 +131,20 @@ expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 "Output=$out" Init=/sbi
         PerCPU=1 Cmdline=1
 
 reset
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" "ScaleX=1" "ScaleY=1"
+# Neither the directories' order nor its reverse is the names' order.
+put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" "ScaleX=7" "ScaleY=7"
+put $etc/10-admin.conf "[Bootchart]" "ScaleX=1"
 put $usr/40-vendor.conf "[Bootchart]" "ScaleX=4"
-put $local/30-local.conf "[Bootchart]" "ScaleX=3" "ScaleY=3"
-put $run/20-run.conf "[Bootchart]" "ScaleX=2" "ScaleY=2" "Cmdline=yes"
-put $etc/10-admin.conf "[Bootchart]" "ScaleX=1" "ScaleY=1" "Cmdline=no" "ControlGroup=yes"
+put $usr/15-early.conf "[Bootchart]" "ScaleY=1"
+put $etc/50-late.conf "[Bootchart]" "ScaleY=5"
+put $run/20-run.conf "[Bootchart]" "Cmdline=yes"
+put $local/30-local.conf "[Bootchart]" "Cmdline=no"
+put $run/99-last.conf "[Bootchart]" "PerCPU=yes"
 put $etc/99-backup.conf.bak "[Bootchart]" "ScaleX=99"
 put $etc/README "[Bootchart]" "ScaleX=99"
 mkdir $etc/98-dir.conf
 chart "drop-ins in name order, after bootchart.conf" "$out"
-expect ScaleX=4.000000 ScaleY=3.000000 Cmdline=1 ControlGroup=1
+expect ScaleX=4.000000 ScaleY=5.000000 Cmdline=0 PerCPU=1
 
 reset
 put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
