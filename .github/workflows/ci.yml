@@ -18,8 +18,6 @@ jobs:
 
     - name: No area grows without a Grows trailer that says why
       env:
-        # main as it is now, not as the event saw it: a branch that merged a later main is measured
-        # from that main
         BASE: origin/${{ github.base_ref }}
       run: .github/growth "$BASE" HEAD
 
