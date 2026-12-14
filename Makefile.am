@@ -124,8 +124,6 @@ libutils_la_SOURCES = \
 	src/architecture.h \
 	src/attributes.h \
 	src/build.h \
-	src/conf-files.c \
-	src/conf-files.h \
 	src/conf-parser.c \
 	src/conf-parser.h \
 	src/def.h \
