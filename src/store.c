@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -96,6 +97,65 @@ static int pid_cmdline_strscpy(int procfd, char *buffer, size_t buf_len, int pid
         return 0;
 }
 
+/* Descriptors the sampler keeps open across samples, and how many it may keep: below the limit,
+ * with room for what else it opens. */
+static unsigned n_kept, max_kept;
+
+static void kept_init(void) {
+        struct rlimit rl;
+
+        if (max_kept > 0 || getrlimit(RLIMIT_NOFILE, &rl) < 0 || rl.rlim_cur <= 128)
+                return;
+        max_kept = MIN(rl.rlim_cur - 128, (rlim_t) UINT_MAX);
+}
+
+static int kept_close(int fd) {
+        if (fd >= 0) {
+                close(fd);
+                n_kept--;
+        }
+        return -1;
+}
+
+/* Reads PATH under DIRFD into BUF, NUL-terminated, and returns its length. The file is opened once
+ * and kept in *FD, then read again with pread, since opening and closing a file of /proc cost
+ * more than reading it. Past the descriptors it may keep, it opens and closes as before. A kept
+ * file whose task has gone (ESRCH) is opened again once: a thread that exited leaves its TID to
+ * a new one. Other errors, as reading another user's io, are checked on each read and stay. */
+static ssize_t kept_read(int dirfd, const char *path, int *fd, char *buf, size_t size) {
+        _cleanup_close_ int once = -1;
+        bool reopened = false;
+        ssize_t n;
+
+        for (;;) {
+                int f = *fd;
+
+                if (f < 0) {
+                        f = openat(dirfd, path, O_RDONLY|O_CLOEXEC);
+                        if (f < 0)
+                                return -errno;
+                        if (n_kept < max_kept) {
+                                *fd = f;
+                                n_kept++;
+                        } else {
+                                once = f;
+                                reopened = true;
+                        }
+                }
+
+                n = pread(f, buf, size - 1, 0);
+                if (n >= 0)
+                        break;
+                if (reopened || errno != ESRCH)
+                        return -errno;
+                *fd = kept_close(*fd);
+                reopened = true;
+        }
+
+        buf[n] = '\0';
+        return n;
+}
+
 /* Reads the file NAME in the process's directory, NUL-terminated, and returns its length. */
 static ssize_t pid_read(int procfd, int pid, const char *name, char *buf, size_t size) {
         char path[64];
@@ -121,11 +181,12 @@ static ssize_t pid_read(int procfd, int pid, const char *name, char *buf, size_t
  * in that hierarchy's root. A kernel thread first read then may never run again to be read
  * again, so the root is "/" here too: otherwise one boot's kernel threads land under "/" and
  * another's under no unit, by when the sampler first saw them. */
-static char *pid_cgroup(int procfd, int pid) {
-        char buf[4096];
+static char *pid_cgroup(int procfd, struct ps_struct *ps) {
+        char buf[4096], name[64];
         char *line, *path = NULL, *deleted;
 
-        if (pid_read(procfd, pid, "cgroup", buf, sizeof(buf)) < 0)
+        xsprintf(name, "%d/cgroup", ps->pid);
+        if (kept_read(procfd, name, &ps->cgroup_fd, buf, sizeof(buf)) < 0)
                 return NULL;
 
         for (line = buf; line && *line; line = bufgetline(line)) {
@@ -160,9 +221,10 @@ static char *pid_cgroup(int procfd, int pid) {
  * was forked in until it moves itself into its unit's. So they are read again on every sample
  * in which the process ran, which is when an exec or a move can have happened. */
 static void pid_read_identity(int procfd, struct ps_struct *ps) {
-        char comm[64];
+        char comm[64], name[64];
 
-        if (pid_read(procfd, ps->pid, "comm", comm, sizeof(comm)) > 0)
+        xsprintf(name, "%d/comm", ps->pid);
+        if (kept_read(procfd, name, &ps->comm, comm, sizeof(comm)) > 0)
                 strscpy(ps->name, sizeof(ps->name), truncate_nl(comm));
 
         /* A comm of digits is the descriptor an fexecve ran ("/dev/fd/9"), and an executor
@@ -183,7 +245,7 @@ static void pid_read_identity(int procfd, struct ps_struct *ps) {
                 pid_cmdline_strscpy(procfd, ps->name, sizeof(ps->name), ps->pid);
 
         if (arg_show_cgroup) {
-                char *cgroup = pid_cgroup(procfd, ps->pid);
+                char *cgroup = pid_cgroup(procfd, ps);
 
                 if (cgroup) {
                         free(ps->cgroup);
@@ -194,11 +256,12 @@ static void pid_read_identity(int procfd, struct ps_struct *ps) {
 
 /* The process's read_bytes and write_bytes from /proc/PID/io, which a kernel without
  * CONFIG_TASK_IO_ACCOUNTING does not have; the sample keeps the last values then. */
-static void pid_read_io(int procfd, int pid, struct ps_sched_struct *sample) {
-        char buf[512];
+static void pid_read_io(int procfd, struct ps_struct *ps, struct ps_sched_struct *sample) {
+        char buf[512], name[64];
         char *line;
 
-        if (pid_read(procfd, pid, "io", buf, sizeof(buf)) <= 0)
+        xsprintf(name, "%d/io", ps->pid);
+        if (kept_read(procfd, name, &ps->io, buf, sizeof(buf)) <= 0)
                 return;
 
         for (line = buf; line && *line; line = bufgetline(line)) {
@@ -232,6 +295,62 @@ const char *ps_unit(const struct ps_struct *ps) {
         return *p ? p : ps->cgroup;
 }
 
+void ps_close_files(struct ps_struct *ps) {
+        size_t i;
+
+        ps->schedstat = kept_close(ps->schedstat);
+        ps->comm = kept_close(ps->comm);
+        ps->io = kept_close(ps->io);
+        ps->cgroup_fd = kept_close(ps->cgroup_fd);
+        for (i = 0; i < ps->n_threads; i++)
+                kept_close(ps->threads[i].schedstat);
+        ps->threads = mfree(ps->threads);
+        ps->n_threads = ps->n_threads_allocated = 0;
+        if (ps->smaps) {
+                ps->smaps = safe_fclose(ps->smaps);
+                n_kept--;
+        }
+}
+
+/* The schedstat of the process's thread TID, opened once and kept. */
+static ssize_t thread_read_schedstat(int taskfd, struct ps_struct *ps, int tid, char *buf, size_t size) {
+        struct ps_thread *t = NULL;
+        char name[64];
+        size_t i;
+
+        for (i = 0; i < ps->n_threads; i++)
+                if (ps->threads[i].tid == tid) {
+                        t = &ps->threads[i];
+                        break;
+                }
+
+        if (!t) {
+                if (!GREEDY_REALLOC(ps->threads, ps->n_threads_allocated, ps->n_threads + 1))
+                        return -ENOMEM;
+                t = &ps->threads[ps->n_threads++];
+                *t = (struct ps_thread) { .tid = tid, .schedstat = -1 };
+        }
+
+        t->seen = true;
+        xsprintf(name, "%d/schedstat", tid);
+        return kept_read(taskfd, name, &t->schedstat, buf, size);
+}
+
+/* Closes the schedstat of each thread that has gone since the last sample. */
+static void threads_forget_unseen(struct ps_struct *ps) {
+        size_t i, n = 0;
+
+        for (i = 0; i < ps->n_threads; i++) {
+                if (!ps->threads[i].seen) {
+                        kept_close(ps->threads[i].schedstat);
+                        continue;
+                }
+                ps->threads[i].seen = false;
+                ps->threads[n++] = ps->threads[i];
+        }
+        ps->n_threads = n;
+}
+
 static void garbage_collect_dead_processes(struct ps_struct *ps_first) {
         struct ps_struct *ps;
         struct ps_struct *ps_next;
@@ -239,12 +358,7 @@ static void garbage_collect_dead_processes(struct ps_struct *ps_first) {
         ps = ps_first;
         while ((ps_next = ps->next_running)) {
                 if (!ps_next->still_running) {
-                        /* close the stream and fds */
-                        ps_next->schedstat = safe_close(ps_next->schedstat);
-                        if (ps_next->smaps) {
-                                fclose(ps_next->smaps);
-                                ps_next->smaps = NULL;
-                        }
+                        ps_close_files(ps_next);
 
                         ps->next_running = ps_next->next_running;
                 } else {
@@ -372,6 +486,8 @@ int log_sample(DIR *proc,
         if (procfd < 0)
                 return -errno;
 
+        kept_init();
+
         if (vmstat < 0) {
                 /* block stuff */
                 vmstat = openat(procfd, "vmstat", O_RDONLY|O_CLOEXEC);
@@ -494,7 +610,7 @@ schedstat_next:
 
                         ps = *ps_next;
                         ps->pid = pid;
-                        ps->schedstat = -1;
+                        ps->schedstat = ps->comm = ps->io = ps->cgroup_fd = -1;
 
                         ps->sample = new0(struct ps_sched_struct, 1);
                         if (!ps->sample)
@@ -566,6 +682,7 @@ schedstat_next:
                         ps->schedstat = openat(procfd, filename, O_RDONLY|O_CLOEXEC);
                         if (ps->schedstat < 0)
                                 continue;
+                        n_kept++;
                 }
 
                 s = pread(ps->schedstat, buf, sizeof(buf) - 1, 0);
@@ -617,7 +734,6 @@ schedstat_next:
                         }
                         FOREACH_DIRENT(ent, taskdir, break) {
                                 int tid = -1;
-                                _cleanup_close_ int tid_schedstat = -1;
                                 long long delta_rt;
                                 long long delta_wt;
 
@@ -630,16 +746,11 @@ schedstat_next:
                                         continue;
 
                                 /* Parse "/proc/[pid]/task/[tid]/schedstat" */
-                                snprintf(filename, sizeof(filename), PID_FMT "/schedstat", tid);
-                                tid_schedstat = openat(taskfd, filename, O_RDONLY|O_CLOEXEC);
-
-                                if (tid_schedstat == -1)
-                                        continue;
-
-                                s = pread(tid_schedstat, buf, sizeof(buf) - 1, 0);
+                                s = thread_read_schedstat(taskfd, ps, tid, buf, sizeof(buf));
+                                if (s == -ENOMEM)
+                                        return log_oom();
                                 if (s <= 0)
                                         continue;
-                                buf[s] = '\0';
 
                                 if (!sscanf(buf, "%s %s %*s", rt, wt))
                                         continue;
@@ -655,6 +766,8 @@ schedstat_next:
                         }
                 }
 
+                threads_forget_unseen(ps);
+
                 /* after its threads', which the main thread's schedstat leaves out */
                 ps->total = (ps->last->runtime - ps->first->runtime)
                             / 1000000000.0;
@@ -666,7 +779,7 @@ schedstat_next:
                 if (ps->sample->prev == ps->first ||
                     ps->sample->runtime > ps->sample->prev->runtime) {
                         pid_read_identity(procfd, ps);
-                        pid_read_io(procfd, ps->pid, ps->sample);
+                        pid_read_io(procfd, ps, ps->sample);
                 }
 
                 if (!arg_pss)
@@ -689,6 +802,7 @@ schedstat_next:
                                 close(fd);
                                 goto next;
                         }
+                        n_kept++;
                         setvbuf(ps->smaps, smaps_buf, _IOFBF, sizeof(smaps_buf));
                 } else {
                         rewind(ps->smaps);
