@@ -29,5 +29,8 @@ bool dirent_is_file_with_suffix(const struct dirent *de, const char *suffix) {
             de->d_type != DT_UNKNOWN)
                 return false;
 
+        if (de->d_name[0] == '.')
+                return false;
+
         return endswith(de->d_name, suffix);
 }

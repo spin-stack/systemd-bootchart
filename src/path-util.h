@@ -41,8 +41,6 @@ char* path_startswith(const char *path, const char *prefix) _pure_;
 int path_compare(const char *a, const char *b) _pure_;
 bool path_equal(const char *a, const char *b) _pure_;
 
-char** path_strv_resolve(char **l, const char *prefix);
-char** path_strv_resolve_uniq(char **l, const char *prefix);
 
 /* Iterates through the path prefixes of the specified path, going up
  * the tree, to root. Also returns "" (and not "/"!) for the root
@@ -78,5 +76,3 @@ char** path_strv_resolve_uniq(char **l, const char *prefix);
                 }                                                       \
                 _ret;                                                   \
         })
-
-char *file_in_same_dir(const char *path, const char *filename);
