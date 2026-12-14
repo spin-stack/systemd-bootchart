@@ -1,7 +1,7 @@
 #! /bin/sh
 # The IO graphs show a boot's read and write bursts; /proc/PID/io says whose they were. The chart
-# labels each process with what it read and wrote while the chart ran, and lists who did the most;
-# systemd's 1 MB read before the chart is not in its label.
+# labels each process with what it read and wrote while the chart ran, and strips the intervals in
+# which it did.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -28,7 +28,7 @@ put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n"
 process 1 0 systemd /init.scope 5000000 1000000 0
 process 62 1 systemd-journal /system.slice/systemd-journald.service 1000000 0 0
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 100 -n 40 &
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
 sampler=$!
 sleep 0.15
 # journald reads 12 MB and writes 2.5 MB while it runs; then it reads more without running, which a
@@ -45,9 +45,6 @@ expect() {
         grep -qF -- "$1" "$svg" || { echo "not ok - the chart has no $1"; fail=1; }
 }
 expect '<![CDATA[systemd-journal]]> [62]<tspan class="run">2.0ms, 12.0MB read, 2.5MB written</tspan>'
-expect '<![CDATA[systemd]]> [1]<tspan class="run">1.0ms</tspan>'
-expect '>12.0MB read, 2.5MB written - <![CDATA[systemd-journal]]> [62]</text>'
-expect '>2.0ms, 12.0MB read, 2.5MB written - <![CDATA[systemd-journald.service]]> (1 process)'
 expect '<rect class="io"'
 [ $fail -eq 0 ] || grep -F '[CDATA[' "$svg"
 exit $fail

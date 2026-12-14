@@ -1,0 +1,47 @@
+#! /bin/sh
+# A pid is given again once its process is gone. A process that takes the pid of one the chart saw
+# run is a process of its own: the chart shows both, each with what it ran. Here a victim runs and
+# exits, and the next process forked takes its pid before the next sample, as a boot's pids do once
+# they wrap. In a pid namespace of its own, ns_last_pid says which pid the next fork gets.
+set -e
+if [ "$1" != --namespace ]; then
+        if ! unshare -rpf --mount-proc true 2>/dev/null; then
+                # CI must run it: a skip there would let a reused pid go untested.
+                [ -z "$CI" ] || { echo "not ok - no pid namespace for the test"; exit 1; }
+                echo "SKIP: no unprivileged pid namespace here"
+                exit 77
+        fi
+        exec timeout 60 unshare -rpf --mount-proc sh "$0" --namespace
+fi
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+mkdir "$d/out"
+# the comm is the name the program was run by
+ln -s /bin/sh "$d/victim"
+ln -s /bin/sh "$d/newcomer"
+burn='i=0; while [ $i -lt 400000 ]; do i=$((i + 1)); done'
+
+./systemd-bootchart -o "$d/out" -r -f 20 -n 60 >/dev/null &
+sampler=$!
+sleep 0.3
+"$d/victim" -c "$burn" &
+v=$!
+wait $v
+echo $((v - 1)) > /proc/sys/kernel/ns_last_pid
+"$d/newcomer" -c 'echo $$ > "$1"; '"$burn" newcomer "$d/pid"
+wait $sampler
+
+fail=0
+[ "$(cat "$d/pid")" = $v ] || { echo "not ok - the newcomer has pid $(cat "$d/pid"), not the victim's $v"; exit 1; }
+svg=$(echo "$d"/out/*.svg)
+json=$(echo "$d"/out/*.json)
+for name in victim newcomer; do
+        grep -qF "<![CDATA[$name]]> [$v]<tspan" "$svg" || { echo "not ok - no $name [$v] in the SVG"; fail=1; }
+        ns=$(grep -o "\"pid\": $v, \"ppid\": [0-9]*, \"name\": \"$name\"[^}]*" "$json" | grep -o '"cpu_ns": [0-9]*' | grep -o '[0-9]*$') || :
+        [ -n "$ns" ] || { echo "not ok - no $name with pid $v in the JSON"; fail=1; continue; }
+        [ "$(echo "$ns" | wc -l)" = 1 ] || { echo "not ok - $name is $(echo "$ns" | wc -l) records in the JSON"; fail=1; }
+        # it ran a few hundred ms; the chart saw at least some of it
+        [ "$(echo "$ns" | head -n 1)" -gt 20000000 ] || { echo "not ok - $name ran $ns ns"; fail=1; }
+done
+[ $fail -eq 0 ] || grep -o "\"pid\": $v,[^}]*" "$json"
+exit $fail

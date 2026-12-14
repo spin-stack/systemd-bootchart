@@ -780,6 +780,9 @@ schedstat_next:
                 }
                 /* else -> found pid, append data in ps */
 
+                /* listed, it lives: a read that fails for a sample does not make it a new one */
+                ps->still_running = true;
+
                 /* below here is all continuous logging parts - we get here on every
                  * iteration */
 
@@ -793,6 +796,12 @@ schedstat_next:
                 }
 
                 s = pread(ps->schedstat, buf, sizeof(buf) - 1, 0);
+                if (s < 0 && errno == ESRCH) {
+                        /* the process this was opened for is gone, and the pid listed is another's:
+                         * this record ends, and the next sample starts the new process's own */
+                        ps->still_running = false;
+                        continue;
+                }
                 if (s <= 0)
                         continue;
 
@@ -873,7 +882,7 @@ schedstat_next:
                 }
 
                 if (!arg_pss)
-                        goto next;
+                        continue;
 
                 /* Pss */
                 if (!ps->smaps) {
@@ -886,11 +895,11 @@ schedstat_next:
                                 fd = open_needed(procfd, filename, O_RDONLY);
                         }
                         if (fd < 0)
-                                goto next;
+                                continue;
                         ps->smaps = fdopen(fd, "re");
                         if (!ps->smaps) {
                                 close(fd);
-                                goto next;
+                                continue;
                         }
                         n_needed++;
                         setvbuf(ps->smaps, smaps_buf, _IOFBF, sizeof(smaps_buf));
@@ -913,9 +922,6 @@ schedstat_next:
 
                 if (ps->sample->pss > ps->pss_max)
                         ps->pss_max = ps->sample->pss;
-
-next:
-                ps->still_running = true;
         }
 
         garbage_collect_dead_processes(ps_first);
