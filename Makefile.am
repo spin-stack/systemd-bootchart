@@ -85,6 +85,7 @@ EXTRA_DIST = \
 	tests/hup-first \
 	tests/opens \
 	tests/fd-limit \
+	tests/enfile.c \
 	tests/sample-cost \
 	tests/conf \
 	tests/growth \

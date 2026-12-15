@@ -101,10 +101,10 @@ static int pid_cmdline_strscpy(int procfd, char *buffer, size_t buf_len, int pid
 
 /* Descriptors kept from one sample to the next. A process's own schedstat, and its smaps with -p,
  * are needed: the sampler keeps them as it always has, and a kept schedstat that fails with ESRCH
- * says its pid is another process's now. Only once an open finds the limit reached with nothing
- * cached does the sampler keep one fewer, from then on, and read and close the ones beyond, so
- * that a limit below one per process still lets every process be read. Its comm, io, cgroup and
- * its threads' schedstat are a cache that makes a sample cheaper, and may never cost a needed
+ * says its pid is another process's now, as the start in its stat does for one opened later. Only
+ * once an open finds the limit reached with nothing cached does the sampler keep one fewer, from
+ * then on, and read and close the ones beyond, so that a limit below one per process still lets
+ * every process be read. Its comm, io, cgroup and its threads' schedstat are a cache that makes a sample cheaper, and may never cost a needed
  * open: it grows only while it leaves room below the limit for the needed ones and 128 more, and
  * an open that finds no descriptor closes the whole cache and halves how large it may grow. */
 static unsigned n_needed, max_needed = UINT_MAX, n_cached, max_cached, fd_limit;
@@ -168,10 +168,10 @@ static void cache_close_all(void) {
 }
 
 /* the needed files past max_needed, the last ones kept, are closed: their processes are read and
- * closed from now on */
-static void needed_close_beyond(void) {
+ * closed from now on. Returns how many it closed. */
+static unsigned needed_close_beyond(void) {
         struct ps_struct *ps;
-        unsigned n = 0;
+        unsigned n = 0, before = n_needed;
 
         for (ps = kept_ps_first->next_ps; ps; ps = ps->next_ps) {
                 if (ps->schedstat >= 0 && ++n > max_needed)
@@ -179,6 +179,7 @@ static void needed_close_beyond(void) {
                 if (ps->smaps && ++n > max_needed)
                         ps->smaps = needed_fclose(ps->smaps);
         }
+        return before - n_needed;
 }
 
 /* openat, and when the sampler is out of descriptors, again once the cache has let go of its own,
@@ -192,11 +193,12 @@ static int open_needed(int dirfd, const char *path, int flags) {
                 if (n_cached > 0) {
                         max_cached = n_cached / 2;
                         cache_close_all();
-                } else if (n_needed > 0) {
-                        max_needed = n_needed - 1;
-                        needed_close_beyond();
-                } else
-                        return fd;
+                } else {
+                        if (n_needed > 0)
+                                max_needed = n_needed - 1;
+                        if (needed_close_beyond() == 0)
+                                return fd;
+                }
         }
 }
 
@@ -871,22 +873,29 @@ schedstat_next:
                 schedstat = ps->schedstat;
                 if (schedstat < 0) {
                         sprintf(filename, "%d/schedstat", pid);
-                        schedstat = open_needed(procfd, filename, O_RDONLY);
+                        schedstat = schedstat_once = open_needed(procfd, filename, O_RDONLY);
                         if (schedstat < 0)
                                 continue;
+                        /* Opened now, it reads whichever process has the pid now. A record made in
+                         * an earlier sample is that process only if its stat says the record's
+                         * start; if not, the record ends, and the next sample starts the new
+                         * process's own. */
+                        if (ps->first->sampledata != sampledata && !pid_same_start(procfd, ps)) {
+                                ps->still_running = false;
+                                continue;
+                        }
                         if (needed_has_room()) {
                                 ps->schedstat = schedstat;
+                                schedstat_once = -1;
                                 n_needed++;
-                        } else
-                                schedstat_once = schedstat;
+                        }
                 }
 
                 s = pread(schedstat, buf, sizeof(buf) - 1, 0);
-                if ((s < 0 && errno == ESRCH) || (schedstat_once >= 0 && !pid_same_start(procfd, ps))) {
-                        /* the process this was opened for is gone, and the pid listed is another's:
-                         * a kept schedstat fails with ESRCH, and the stat of one read and closed
-                         * says another start. This record ends, and the next sample starts the
-                         * new process's own */
+                if (s < 0 && errno == ESRCH) {
+                        /* the process this was opened for is gone, and the pid listed is
+                         * another's: a schedstat kept since an earlier sample says so. The record
+                         * ends as above. */
                         ps->still_running = false;
                         continue;
                 }

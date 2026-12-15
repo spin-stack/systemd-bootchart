@@ -62,10 +62,10 @@ elif [ -n "$CI" ]; then
         exit 1
 fi
 
-chart() { # limit [option]
+chart() { # name limit [option [hz samples]]
         mkdir "$d/out$1"
-        cp -a "$proc" "$d/proc$1"
-        (ulimit -n $1; ASAN_OPTIONS=detect_leaks=0 exec timeout 60 $trace${trace:+$1$2} ./systemd-bootchart --proc "$d/proc$1" -o "$d/out$1" -r -c -F $2 -f 20 -n 40) >/dev/null
+        [ -e "$d/proc$1" ] || cp -a "$proc" "$d/proc$1"
+        (ulimit -n $2; ASAN_OPTIONS=detect_leaks=0 exec timeout 60 $trace${trace:+$1} ./systemd-bootchart --proc "$d/proc$1" -o "$d/out$1" -r -c -F $3 -f ${4:-20} -n ${5:-40}) >/dev/null
         echo "$d"/out$1/*.json
 }
 
@@ -98,12 +98,51 @@ reuse() {
         mv "$d/reused/1249" "$d/proc128/1249"
         pkill -CONT -f "proc128 "
 }
-[ -z "$trace" ] || { churn & reuse & }
+# Under 128 again, with no io for the workers. P is the first worker read and closed each sample.
+# Once 20 kept workers exit, the sample that no longer lists them reads P, and closes their files:
+# from the next sample on, P's schedstat is kept. In between, while the sampler is stopped, P's pid
+# goes to a newcomer that wrote 8 MB. The schedstat opened next reads the newcomer and cannot fail
+# with ESRCH: only the start in its stat says it is another process, which the chart shows apart,
+# with its own io (#75).
+cp -a "$proc" "$d/proc128-moved"
+rm "$d"/proc128-moved/1???/io
+printf "read_bytes: 0\nwrite_bytes: 0\n" > "$d/proc128-moved/900/io"
+moved() {
+        t=$d/trace128-moved i=0
+        until P=$(grep -o '"1[0-9][0-9][0-9]/schedstat", [^)]*) = [0-9]' "$t" 2>/dev/null |
+                        cut -c2-5 | sort | uniq -d | head -1) && [ -n "$P" ]; do
+                [ $((i += 1)) -lt 1200 ] || return; sleep 0.05
+        done
+        echo $P > "$d/P"
+        stats() { grep -c "\"$P/stat\", .*) = [0-9]" "$t"; }
+        stopped_after() { # stat reads of P
+                until [ "$(stats)" -ge $1 ]; do
+                        [ $((i += 1)) -lt 3000 ] || return 1; sleep 0.01
+                done
+                pkill -STOP -f "proc128-moved "
+        }
+        stopped_after $(($(stats) + 1)) || return
+        n=$(stats)
+        for p in $(seq 1000 1019); do rm -rf "$d/proc128-moved/$p"; done
+        pkill -CONT -f "proc128-moved "
+        stopped_after $((n + 1)) || return
+        mkdir -p "$d/moved/$P/task/$P"
+        printf "newcomer\n" > "$d/moved/$P/comm"
+        printf "$P (newcomer) S 900 $zeros 999999999999\n" > "$d/moved/$P/stat"
+        printf "9000000 0 1\n" > "$d/moved/$P/schedstat"
+        printf "read_bytes: 0\nwrite_bytes: 8388608\n" > "$d/moved/$P/io"
+        rm -rf "$d/proc128-moved/$P"
+        mv "$d/moved/$P" "$d/proc128-moved/$P"
+        pkill -CONT -f "proc128-moved "
+}
+[ -z "$trace" ] || { churn & reuse & moved & }
 
-python3 - "$(chart 400)" "$(chart 300 -p)" "$(chart 128)" "$trace" <<'PY'
+python3 - "$(chart 400 400)" "$(chart 300-p 300 -p)" "$(chart 128 128)" "$trace" \
+        "$(chart 128-moved 128 "" 4 12)" "$(cat "$d/P" 2>/dev/null)" <<'PY'
 import collections, json, re, sys
 bad = []
-for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 0)):
+P = int(sys.argv[6]) if sys.argv[6] else 0
+for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 0), (sys.argv[5], 0)):
     ps = json.load(open(path))["processes"]
     seen = collections.Counter(p["pid"] for p in ps)
     drawn = collections.Counter(int(p) for p in re.findall(r"\]\]> \[(\d+)\]<tspan", open(path[:-4] + "svg").read()))
@@ -112,6 +151,11 @@ for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 0)):
         if pid == 1249 and path == sys.argv[3] and sys.argv[4]:
             if sorted((p["name"], drawn[pid]) for p in rows) != [("newcomer", 2), ("worker1249", 2)]:
                 bad.append("1249 and the newcomer that took its pid: %r, drawn %d" % (rows, drawn[pid]))
+            continue
+        if pid == P and path == sys.argv[5]:
+            if sorted((p["name"], p["cpu_ns"], p["write_bytes"], drawn[pid]) for p in rows) != \
+                    [("newcomer", 9000000, 8388608, 2), ("worker%d" % P, 0, 0, 2)]:
+                bad.append("%d and the newcomer that took its pid: %r, drawn %d" % (P, rows, drawn[pid]))
             continue
         if seen[pid] != 1 or drawn[pid] != 1:
             bad.append("%d charted %d times, drawn %d" % (pid, seen[pid], drawn[pid]))
@@ -130,8 +174,8 @@ wait
 # files, and what it reads and closes): the last sample opens again only the ones beyond.
 for t in "$d"/trace*; do
         [ -e "$t" ] || continue
-        run=${t#$d/trace} limit=${t#$d/trace}; limit=${limit%-?}
-        needed=250; [ "$run" != 300-p ] || needed=500
+        run=${t#$d/trace} limit=${t#$d/trace}; limit=${limit%%-*}
+        needed=250; [ "$run" != 300-p ] || needed=500; [ "$run" != 128-moved ] || needed=230
         room=$((limit - 32)); [ $room -le $needed ] || room=$needed
         n=$(grep -c EMFILE "$t") || :
         [ "$n" -lt 40 ] || { echo "not ok - $n opens found the limit reached in 40 samples under $run"; exit 1; }
@@ -141,3 +185,43 @@ for t in "$d"/trace*; do
         [ "$again" -le $((needed - room)) ] ||
                 { echo "not ok - under $run, the last sample opens $again needed files again, not $((needed - room))"; exit 1; }
 done
+
+# Under 7, the sampler has room for its own few descriptors and one or two of a process's: every
+# open of a schedstat or a stat may find the limit reached with nothing cached and one needed file
+# kept, or none. Each process is still charted once, and the chart ends: a stat it cannot read
+# does not end the record.
+tiny=$d/tiny
+mkdir -p "$tiny/1/task"
+cp "$proc/vmstat" "$proc/schedstat" "$tiny"
+cp "$proc/1/comm" "$proc/1/stat" "$proc/1/schedstat" "$tiny/1"
+for p in 1000 1001 1002; do
+        worker "$tiny" $p
+done
+for o in -F -p; do
+        rm -rf "$d/outtiny"; mkdir "$d/outtiny"
+        (ulimit -n 7; ASAN_OPTIONS=detect_leaks=0 exec timeout 20 ./systemd-bootchart --proc "$tiny" -o "$d/outtiny" -r -c -F $o -f 50 -n 10) >/dev/null 2>&1 ||
+                { echo "not ok - under 7 with $o, the sampler did not end: $?"; exit 1; }
+        python3 - "$d"/outtiny/*.json "$o" <<'PY'
+import collections, json, sys
+seen = collections.Counter(p["pid"] for p in json.load(open(sys.argv[1]))["processes"])
+bad = ["%d charted %d times" % (p, seen[p]) for p in (1000, 1001, 1002) if seen[p] != 1]
+for b in bad:
+    print("not ok - under 7 with %s, %s" % (sys.argv[2], b))
+sys.exit(1 if bad else 0)
+PY
+done
+
+# With no limit of its own, the system's file table is full from descriptor 128 on: an open fails
+# with ENFILE, which says what EMFILE does. Every process is still charted once.
+${CC:-cc} -shared -fPIC -o "$d/enfile.so" "${srcdir:-.}/tests/enfile.c" -ldl
+mkdir "$d/outenfile"
+ENFILE_AT=128 LD_PRELOAD="$d/enfile.so" ASAN_OPTIONS=detect_leaks=0:verify_asan_link_order=0 \
+        timeout 60 ./systemd-bootchart --proc "$proc" -o "$d/outenfile" -r -c -F -f 20 -n 40 >/dev/null
+python3 - "$d"/outenfile/*.json <<'PY'
+import collections, json, sys
+seen = collections.Counter(p["pid"] for p in json.load(open(sys.argv[1]))["processes"])
+bad = ["%d charted %d times" % (p, seen[p]) for p in range(1000, 1250) if seen[p] != 1]
+for b in bad[:10]:
+    print("not ok - with the file table full from 128, " + b)
+sys.exit(1 if bad else 0)
+PY
