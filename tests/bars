@@ -1,0 +1,180 @@
+#! /bin/sh
+# A process's row says when it ran, waited and read or wrote while the chart ran. Its bar spans
+# the samples that saw it; one that started while the chart ran begins an interval before the
+# sample that first saw it. Over each interval a blue bar rises from the row's bottom and a yellow
+# one hangs from its top, as tall as the share of that interval, as measured, it ran or waited,
+# never taller than the row, so they add up to the CPU and wait in its label. An interval in which
+# it ran less than a tenth of the time and waited less than a tenth gets no bars, even if the two
+# add up to more. An orange strip along the row's bottom marks the intervals in which it read or
+# wrote. A short bar has its label just after it, a dashed line joins its row to its parent's bar,
+# and the header counts what was not drawn.
+set -e
+. "${0%/*}/chart.sh"
+
+put() {
+        printf "$2" > "$proc/$1"
+}
+
+# the sample that waits, and reads what the test writes until it lets it go
+n=0
+step() {
+        sample
+        n=$((n + 1))
+}
+
+process() { # pid ppid comm runtime-ns waittime-ns read-bytes write-bytes
+        mkdir -p "$proc/$1/task"
+        put "$1/comm" "$3\n"
+        put "$1/stat" "$1 ($3) S $2 0 0\n"
+        put "$1/cgroup" "0::/init.scope\n"
+        put "$1/cmdline" ""
+        put "$1/io" "read_bytes: $6\nwrite_bytes: $7\n"
+        put "$1/schedstat" "$4 $5 1\n"
+        echo "$n $1 $4 $5 $6 $7" >> "$d/plan"
+}
+
+put vmstat "pgpgin 0\npgpgout 0\n"
+put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n"
+process 1 0 systemd 1000000 0 0 0
+process 70 1 before 85000000 40000000 50000000 0
+process 90 1 busy 100000000 0 0 0
+# idle does not run while the chart runs, so it is filtered
+process 60 1 idle 4000000 0 0 0
+
+chart -r -f 10
+n=1
+# systemd runs 60 ms, so it is drawn and its children's lines end at its bar; before runs 60 ms,
+# waits 30 ms and reads 1 MB; busy runs 1.5 s and waits 1 s, more than an interval
+process 1 0 systemd 61000000 0 0 0
+process 70 1 before 145000000 70000000 51000000 0
+process 90 1 busy 1600000000 1000000000 0 0
+step
+# born, reader and waiter start while the chart runs. Their first interval is the nominal 100 ms.
+# born runs 10.3 ms of it and writes 2 MB; waiter runs 2 ms and waits 10.3 ms, just over a tenth;
+# reader runs 9.7 ms, waits 9.7 ms and reads 1 MB, each just under a tenth: an io strip, no bars
+process 80 1 born 10300000 0 0 2000000
+process 85 1 reader 9700000 9700000 1000000 0
+process 95 1 waiter 2000000 10300000 0 0
+step
+# the interval before the next sample lasts as long as this one is held, five nominal ones: before
+# runs 100 ms, waits 100 ms and reads 1 MB in it, each a fifth of it as measured, and reader runs and
+# waits 20 ms more, a twenty-fifth of it as measured but a fifth of a nominal one: still no bars
+sleep 0.5
+step
+process 70 1 before 245000000 170000000 52000000 0
+process 85 1 reader 29700000 29700000 1000000 0
+step
+# systemd runs 60 ms in the chart's last interval: a HUP while a sample waits ends the chart with it
+process 1 0 systemd 121000000 0 0 0
+kill -HUP $sampler
+release file
+wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+
+python3 - "$d"/out/*.svg "$d"/out/*.json "$d/plan" <<'PY'
+import json, re, sys
+svg = open(sys.argv[1]).read()
+chart = json.load(open(sys.argv[2]))
+seen = {p["pid"]: p for p in chart["processes"]}
+times = [s[0] for s in chart["samples"]]
+interval = chart["interval"]
+# per pid, what it had run, waited, read and written by each sample that read a change
+plan = {}
+for line in open(sys.argv[3]):
+    i, pid, *amounts = map(int, line.split())
+    plan.setdefault(pid, {})[i] = amounts
+def reading(pid, i):
+    return plan[pid][max(k for k in plan[pid] if k <= i)]
+sx = float(re.search(r"<!-- ScaleX=([0-9.]+) -->", svg).group(1))
+sy = float(re.search(r"<!-- ScaleY=([0-9.]+) -->", svg).group(1))
+graph = svg.split("<!-- Process graph -->")[1].split("</g>")[0]
+errors = []
+def check(ok, what):
+    if not ok:
+        errors.append(what)
+def near(a, b):
+    return abs(a - b) <= 0.05
+def ms(amount):
+    return float(amount[:-2]) if amount.endswith("ms") else float(amount[:-1]) * 1000
+rows = {}
+for x, y, name, pid, run in re.findall(r'<text x="([0-9.]+)" y="([0-9.]+)"><!\[CDATA\[(.*?)\]\]> \[([0-9]+)\]<tspan class="run">(.*?)</tspan>', graph):
+    amounts = run.split(", ")
+    rows[int(pid)] = {"top": float(y) - 14, "label_x": float(x), "cpu": ms(amounts[0]), "label": run,
+                      "wait": next((ms(a[:-len(" waiting")]) for a in amounts if a.endswith(" waiting")), 0.0)}
+rects = []
+for cls, x, y, w, h in re.findall(r'<rect class="(ps|cpu|wait|io)" x="([-0-9.]+)" y="([-0-9.]+)" width="([-0-9.]+)" height="([-0-9.]+)"', graph):
+    rects.append((cls, float(x), float(y), float(w), float(h)))
+lines = [tuple(map(float, l)) for l in re.findall(r'<line class="dot" x1="([-0-9.]+)" y1="([-0-9.]+)" x2="([-0-9.]+)" y2="([-0-9.]+)" />', graph)]
+def drawn(cls, pid):
+    top = rows[pid]["top"]
+    return [(x, y, w, h) for c, x, y, w, h in rects if c == cls and top <= y < top + sy]
+
+last = max(i for p in plan.values() for i in p)
+processes, filtered = map(int, re.search(r"([0-9]+) processes, ([0-9]+) filtered", svg).groups())
+if sorted(rows) != [1, 70, 80, 85, 90, 95] or (processes, filtered) != (7, 1) or len(times) != last + 1:
+    print("not ok - drawn %s of %d samples, while the header says %d processes, %d filtered, and the test took %d samples" %
+          (sorted(rows), len(times), processes, filtered, last + 1))
+    sys.exit(1)
+check(sorted(r["top"] for r in rows.values()) == [n * sy for n in range(len(rows))],
+      "rows start at %s, not %s" % (sorted(r["top"] for r in rows.values()), [n * sy for n in range(len(rows))]))
+
+for pid, row in rows.items():
+    top, bottom = row["top"], row["top"] + sy
+    first = min(plan[pid])
+    born = first > 0
+    start, end = times[first] - (interval if born else 0), times[-1]
+    check(abs(seen[pid]["first_seen"] - times[first]) < 0.0002, "%d is first seen at %.4f, not by sample %d at %.4f" % (pid, seen[pid]["first_seen"], first, times[first]))
+    bar = drawn("ps", pid)
+    check(len(bar) == 1 and near(bar[0][0], start * sx) and near(bar[0][0] + bar[0][2], end * sx) and near(bar[0][1], top) and near(bar[0][3], sy),
+          "%d's bars are %s, not one over x %.3f..%.3f y %.3f..%.3f" % (pid, bar, start * sx, end * sx, top, bottom))
+    label_x = ((end if end - start < 1.5 else start) * sx) + 5
+    check(near(row["label_x"], label_x), "%d's label is at x %.3f, not %.3f, 5 px after its bar ends" % (pid, row["label_x"], label_x))
+    counted = [a - b for a, b in zip(reading(pid, last), [0] * 4 if born else reading(pid, first))]
+    check(abs(row["cpu"] - counted[0] / 1e6) <= 0.06 and abs(row["wait"] - counted[1] / 1e6) <= 0.06,
+          "%d's label says %r, not %.1f ms of CPU and %.1f ms waiting" % (pid, row["label"], counted[0] / 1e6, counted[1] / 1e6))
+
+    # each interval it was seen over, and what it did in it, by the sample that ended it
+    spans = [(times[first] - interval, times[first], reading(pid, first))] if born else []
+    spans += [(times[i - 1], times[i], [a - b for a, b in zip(reading(pid, i), reading(pid, i - 1))]) for i in range(first + 1, last + 1)]
+    expected = {"cpu": [], "wait": [], "io": []}
+    maybe = []
+    for a, b, (run, wait, read, written) in spans:
+        prt, wrt = min(1, run / 1e9 / (b - a)), min(1, wait / 1e9 / (b - a))
+        x, w = a * sx, (b - a) * sx
+        if read or written:
+            expected["io"].append((x, bottom - 3, w, 3))
+        bars = [("wait", (x, top, w, wrt * sy)), ("cpu", (x, bottom - prt * sy, w, prt * sy))]
+        if abs(max(prt, wrt) - 0.1) < 0.002:
+            maybe += bars
+        elif max(prt, wrt) >= 0.1:
+            for cls, r in bars:
+                expected[cls].append(r)
+    for cls, want in expected.items():
+        got = drawn(cls, pid)
+        same = lambda r, s: all(near(u, v) for u, v in zip(r, s))
+        missing = [r for r in want if not any(same(r, g) for g in got)]
+        extra = [g for g in got if not any(same(r, g) for r in want + [m for c, m in maybe if c == cls])]
+        check(not missing and not extra, "%d's %s bars are %s, not %s" %
+              (pid, cls, ["%.3f,%.3f %.3fx%.3f" % g for g in got], ["%.3f,%.3f %.3fx%.3f" % r for r in want]))
+
+check(rows[90]["label"] == "1.500s, 1000.0ms waiting", "a second and a half of CPU is labelled %r" % rows[90]["label"])
+
+for e in errors:
+    print("not ok - " + e)
+if errors:
+    sys.exit(1)
+parent_x = drawn("ps", 1)[0][0]
+children = (70, 80, 85, 90, 95)
+for pid in children:
+    x, y = drawn("ps", pid)[0][0], rows[pid]["top"] + 10
+    check(any(near(a, x) and near(b, y) and near(c, parent_x) and near(e, y) for a, b, c, e in lines),
+          "no dashed line from %d's bar at (%.3f, %.3f) to its parent's at x %.3f: %s" % (pid, x, y, parent_x, lines))
+for pid in (80, 85, 95):
+    check(not near(drawn("ps", pid)[0][0], parent_x), "%d starts where its parent does, its line has no length" % pid)
+lowest = max(rows[pid]["top"] for pid in children) + 10
+check(any(near(a, parent_x) and near(c, parent_x) and sorted((b, e)) == [rows[1]["top"] + sy, lowest] for a, b, c, e in lines),
+      "no dashed line down from the parent's bar at (%.3f, %.3f) to its last child's line at y %.3f: %s" %
+      (parent_x, rows[1]["top"] + sy, lowest, lines))
+for e in errors:
+    print("not ok - " + e)
+sys.exit(1 if errors else 0)
+PY
