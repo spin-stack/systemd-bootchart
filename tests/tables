@@ -3,7 +3,8 @@
 # read and wrote the most, and who held the most memory. Each lists up to ten, the largest first,
 # of what used what it ranks while the chart ran: a process or a unit that used none is not one
 # of them, and of two that used as much the one drawn first is listed first (#37). A unit's
-# processes are those of it that ran while the chart did.
+# processes are those whose time its row sums: those of it that ran or waited for a CPU while the
+# chart ran.
 set -e
 . "${0%/*}/chart.sh"
 
@@ -35,6 +36,8 @@ process 200 idle idle.service 0 0 0 0
 # and a helper of u9.service's that does nothing, and one of u8.service's that runs 1 ns
 process 201 helper u9.service 0 0 0 0
 process 202 tiny u8.service 0 0 0 0
+# and one of u7.service's that waits 1 ms for a CPU and never gets one
+process 203 queued u7.service 0 0 0 0
 
 chart -r -c -p -f 100
 # p1..p10 run i ms and read 12-i MB, and p11 runs 11 ms and reads 3.5 MB: tenth for disk I/O,
@@ -55,6 +58,7 @@ for i in $(seq 1 13); do
         process $((100 + i)) p$i $unit $cpu $read $written $pss $wait
 done
 process 202 tiny u8.service 1 0 0 0
+process 203 queued u7.service 0 0 0 0 1000000
 end_chart
 
 python3 - "$d"/out/*.svg <<'PY'
@@ -79,8 +83,9 @@ expected = {
                          ["4.0ms, 2.0ms waiting - p4 [104]", "3.0ms - p2 [102]", "3.0ms - p3 [103]"],
     "Top CPU consumers by unit": ["30.0ms, 1.5ms waiting, 8.5MB read, 20.0MB written - u9.service (3 processes)"] +
                                  ["8.0ms, 4.0MB read - u8.service (2 processes)"] +
+                                 ["7.0ms, 1.0ms waiting, 5.0MB read - u7.service (2 processes)"] +
                                  ["%d.0ms, %d.0MB read - u%d.service (1 process)" % (i, 12 - i, i)
-                                  for i in (7, 6, 5)] +
+                                  for i in (6, 5)] +
                                  ["4.0ms, 2.0ms waiting, 8.0MB read - u4.service (1 process)",
                                   "3.0ms, 10.0MB read - u2.service (1 process)",
                                   "3.0ms, 9.0MB read - u3.service (1 process)",
