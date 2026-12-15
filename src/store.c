@@ -361,6 +361,12 @@ void ps_close_files(struct ps_struct *ps) {
         }
 }
 
+/* A task's run and wait time, in ns, from its schedstat: the first two of its numbers. A text
+ * that does not start with two numbers is no reading. */
+static bool schedstat_parse(const char *buf, long long *rt, long long *wt) {
+        return sscanf(buf, "%lld %lld", rt, wt) == 2;
+}
+
 /* Reads the schedstat of the process's thread TID, opened once and kept, into its record. A read
  * that fails keeps the values last read. */
 static int thread_read_schedstat(int taskfd, struct ps_struct *ps, int tid) {
@@ -385,7 +391,7 @@ static int thread_read_schedstat(int taskfd, struct ps_struct *ps, int tid) {
         t->seen = true;
         xsprintf(name, "%d/schedstat", tid);
         if (cached_read(taskfd, name, &t->schedstat, buf, sizeof(buf)) <= 0 ||
-            sscanf(buf, "%lld %lld", &rt, &wt) != 2)
+            !schedstat_parse(buf, &rt, &wt))
                 return 0;
 
         /* A thread's counters only grow: lower ones are a new thread's, which took the TID of
@@ -569,8 +575,7 @@ int log_sample(DIR *proc,
         char buf[4096];
         char key[256];
         char val[256];
-        char rt[256];
-        char wt[256];
+        long long rt, wt;
         char *m;
         int r;
         int c;
@@ -647,20 +652,13 @@ vmstat_next:
 
         m = buf_schedstat;
         while (m) {
-                if (sscanf(m, "%s %*s %*s %*s %*s %*s %*s %s %s", key, rt, wt) < 3)
+                if (sscanf(m, "%255s %*s %*s %*s %*s %*s %*s %lld %lld", key, &rt, &wt) < 3 ||
+                    !strstr(key, "cpu") || safe_atoi(key + 3, &c) < 0 || c < 0 || c >= MAXCPUS)
                         goto schedstat_next;
 
-                if (strstr(key, "cpu")) {
-                        r = safe_atoi((const char*)(key+3), &c);
-                        if (r < 0 || c > MAXCPUS -1)
-                                /* Oops, we only have room for MAXCPUS data */
-                                break;
-                        sampledata->runtime[c] = atoll(rt);
-                        sampledata->waittime[c] = atoll(wt);
-
-                        if (c == *cpus)
-                                *cpus = c + 1;
-                }
+                sampledata->runtime[c] = rt;
+                sampledata->waittime[c] = wt;
+                *cpus = MAX(*cpus, c + 1);
 schedstat_next:
                 m = bufgetline(m);
                 if (!m)
@@ -821,7 +819,7 @@ schedstat_next:
 
                 buf[s] = '\0';
 
-                if (!sscanf(buf, "%s %s %*s", rt, wt))
+                if (!schedstat_parse(buf, &rt, &wt))
                         continue;
 
                 ps->sample->next = new0(struct ps_sched_struct, 1);
@@ -831,8 +829,8 @@ schedstat_next:
                 ps->sample->next->prev = ps->sample;
                 ps->sample = ps->sample->next;
                 ps->last = ps->sample;
-                ps->sample->runtime = atoll(rt);
-                ps->sample->waittime = atoll(wt);
+                ps->sample->runtime = rt;
+                ps->sample->waittime = wt;
                 ps->sample->sampledata = sampledata;
                 ps->sample->ps_new = ps;
                 if (ps_prev)

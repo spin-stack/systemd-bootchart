@@ -93,6 +93,7 @@ EXTRA_DIST = \
 	tests/no-process \
 	tests/pss-graph \
 	tests/chart-start \
+	tests/schedstat \
 	tests/graphs \
 	tests/chart.sh \
 	.github/growth
@@ -224,6 +225,7 @@ TESTS = \
 	tests/no-process \
 	tests/pss-graph \
 	tests/chart-start \
+	tests/schedstat \
 	tests/graphs
 
 substitutions = \
