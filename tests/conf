@@ -35,9 +35,10 @@ local=/usr/local/lib/systemd/bootchart.conf.d
 usr=/usr/lib/systemd/bootchart.conf.d
 
 n=0
-fresh() { # directory: empty, on a tmpfs over the nearest directory that exists, whose other
-          # entries stay as links to what they were
-        a=$1
+fresh() { # directory: empty, on a tmpfs over the nearest parent that exists, whose other
+          # entries stay as links to what they were. Not over the directory itself: the test
+          # must be able to remove it.
+        a=${1%/*}
         while [ -n "$a" ] && [ ! -d "$a" ]; do
                 a=${a%/*}
         done
@@ -46,14 +47,12 @@ fresh() { # directory: empty, on a tmpfs over the nearest directory that exists,
         mkdir -p "$d/keep$n" "$d/new$n"
         mount --rbind "$a" "$d/keep$n"
         mount -t tmpfs fresh "$d/new$n"
-        if [ "$a" != "$1" ]; then
-                next=${1#"$a"/}
-                next=${next%%/*}
-                for e in "$d/keep$n"/* "$d/keep$n"/.[!.]*; do
-                        [ -e "$e" ] || [ -L "$e" ] || continue
-                        [ "${e##*/}" = "$next" ] || ln -s "$e" "$d/new$n/${e##*/}"
-                done
-        fi
+        next=${1#"$a"/}
+        next=${next%%/*}
+        for e in "$d/keep$n"/* "$d/keep$n"/.[!.]*; do
+                [ -e "$e" ] || [ -L "$e" ] || continue
+                [ "${e##*/}" = "$next" ] || ln -s "$e" "$d/new$n/${e##*/}"
+        done
         mount --bind "$d/new$n" "$a"
         mkdir -p "$1"
 }
@@ -212,9 +211,11 @@ reset
 put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
 put $etc/.10-hidden.conf "[Bootchart]" "ScaleX=9"
 put $usr/.20-hidden.conf "[Bootchart]" "Cmdline=yes"
+put $d/linked.conf "[Bootchart]" "PerCPU=yes"
+ln -s $d/linked.conf $usr/.25-link.conf
 put $usr/30-shown.conf "[Bootchart]" "ScaleY=2"
 chart "a hidden drop-in is not read" "$out"
-expect ScaleX=100.000000 Cmdline=0 ScaleY=2.000000
+expect ScaleX=100.000000 Cmdline=0 PerCPU=0 ScaleY=2.000000
 
 reset
 put "$main" "[Bootchart]" "Samples=9" "Frequency=10" "Relative=no" "Filter=yes" "Output=$d/elsewhere" \
