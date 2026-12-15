@@ -1254,8 +1254,8 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 units[n].wait += ps_wait(ps);
                 units[n].read_bytes += ps_read_bytes(ps);
                 units[n].write_bytes += ps_write_bytes(ps);
-                /* those that ran, as the tables count what used something (#20) */
-                if (ps_cpu(ps) > 0)
+                /* the processes whose time the row sums (#20) */
+                if (ps_cpu(ps) > 0 || ps_wait(ps) > 0)
                         units[n].processes++;
         }
 
