@@ -24,7 +24,7 @@ process() { # dir pid name schedstat
 printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
 cpus() { # cpu0's run and wait, cpu2's run and wait, any lines after cpu2's
         printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 $1 $2 0\n"
-        for name in cpu-1 cpu-100 cpuX cpu512 cpu4096; do
+        for name in cpu-1 cpu-100 cpuX cpu512 cpu4096 abc5; do
                 printf "$name 0 0 0 0 0 0 7000000000000 8000000000000 0\n"
         done
         printf "cpu1 0 0 0 0 0 0 5000000 abc 0\n"
