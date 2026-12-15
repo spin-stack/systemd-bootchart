@@ -1,8 +1,10 @@
 #! /bin/sh
-# A schedstat says what a task ran and waited, in its first two numbers. A text that is not two
-# numbers, one number or a word longer than any number, is no reading, for a process as for a
-# thread: it adds no sample, and a process does not take the wait time of the process read before
-# it. Such a word in /proc/schedstat is no CPU's line.
+# A schedstat says what a task ran and waited, in its first two numbers. A text that does not start
+# with two numbers (one number, a word longer than any number, only blanks, a number with a suffix)
+# is no reading, for a process as for a thread: it adds no sample, and a process does not take the
+# run or wait time of the process read before it. In /proc/schedstat, a line whose 8th and 9th
+# fields are not numbers is no CPU's reading, and the CPUs after it are still charted. A CPU that
+# goes offline keeps its row.
 set -e
 d=$(mktemp -d)
 trap 'kill $sampler 2>/dev/null || :; rm -rf "$d"' EXIT
@@ -19,7 +21,11 @@ process() { # dir pid name schedstat
 }
 
 printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
-printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n$word 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+cpus() { # cpu0's run and wait, cpu2's run and wait, any lines after cpu2's
+        printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 $1 $2 0\ncpu1 0 0 0 0 0 0 5000000 abc 0\n"
+        printf "cpu2 0 0 0 0 0 0 $3 $4 0\n$5$word 0 0 0 0 0 0 0 0 0\n"
+}
+cpus 0 0 0 0 "cpu3 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
 process "$proc" 1 waiter "1000000 7000000 1\n"
 process "$proc" 4 threaded "1000000 0 1\n"
 mkdir -p "$proc/4/task/5" "$proc/4/task/6"
@@ -27,6 +33,11 @@ printf "1000000 0 1\n" > "$proc/4/task/5/schedstat"
 printf "1000000 0 1\n" > "$proc/4/task/6/schedstat"
 process "$d" 2 counted "5000000\n"
 process "$d" 3 worded "$word 0 1\n"
+process "$d" 7 blank "\n"
+process "$d" 8 spaced "   \n"
+process "$d" 9 glued "5000000abc 3000000 1\n"
+process "$d" 10 decimal "5000000.5 3000000 1\n"
+process "$d" 11 hex "0x10 3000000 1\n"
 
 # until the sampler holds the process's schedstat open, which it does once it has read it
 read_by_sampler() { # pid
@@ -39,26 +50,44 @@ read_by_sampler() { # pid
         done
 }
 
-./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
+./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 --per-cpu &
 sampler=$!
 read_by_sampler 1
 printf "2000000 0 2\n" 1<> "$proc/4/schedstat"
 # in place, as the sampler keeps a thread's schedstat open
 printf "9000000 x 1\n" 1<> "$proc/4/task/5/schedstat"
 printf "$word 0 1\n" 1<> "$proc/4/task/6/schedstat"
+# cpu3 goes offline
+cpus 1000000 2000000 3000000 4000000 "" > "$d/schedstat"
+mv "$d/schedstat" "$proc/schedstat"
 # born in the chart, so that all a sample of theirs held would be charted
-mv "$d/2" "$proc/2"
-mv "$d/3" "$proc/3"
-read_by_sampler 3
+for pid in 2 3 7 8 9 10 11; do
+        mv "$d/$pid" "$proc/$pid"
+done
+read_by_sampler 11
 kill -HUP $sampler
 wait $sampler
 
 python3 - "$d"/out/*.svg "$d"/out/*.json <<'PY'
 import json, re, sys
 svg = open(sys.argv[1]).read()
-ps = {p["pid"]: p for p in json.load(open(sys.argv[2]))["processes"]}
+chart = json.load(open(sys.argv[2]))
+ps = {p["pid"]: p for p in chart["processes"]}
 bad = []
-for pid, label, cpu in ((2, None, 0), (3, None, 0), (4, "1.0ms", 1000000)):
+if chart["cpus"] != 4:
+    bad.append("the chart has %r CPUs" % chart["cpus"])
+# cpu0's and cpu2's run and wait, before and after /proc/schedstat is replaced
+totals = sorted({(s[1], s[2]) for s in chart["samples"]})
+if totals != [(0, 0), (4000000, 6000000)]:
+    bad.append("the samples' CPU run and wait are %r" % totals)
+graphs = {}
+for g in svg.split("<!-- CPU utilization graph -->")[1:]:
+    g = g.split("</g>")[0]
+    graphs[re.search(r"CPU\[(\w+)\] utilization", g).group(1)] = 'class="cpu"' in g
+if graphs != {"overall": True, "0": True, "1": False, "2": True, "3": False}:
+    bad.append("the CPU graphs with a bar are %r" % graphs)
+for pid, label, cpu in ((2, None, 0), (3, None, 0), (4, "1.0ms", 1000000), (7, None, 0), (8, None, 0),
+                        (9, None, 0), (10, None, 0), (11, None, 0)):
     drawn = re.findall(r"\[%d\]<tspan class=\"run\">([^<]*)</tspan>" % pid, svg)
     if drawn != ([label] if label else []):
         bad.append("[%d] is drawn as %r" % (pid, drawn))

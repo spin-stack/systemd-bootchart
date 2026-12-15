@@ -660,8 +660,7 @@ vmstat_next:
                         sampledata->runtime[c] = rt;
                         sampledata->waittime[c] = wt;
 
-                        if (c == *cpus)
-                                *cpus = c + 1;
+                        *cpus = MAX(*cpus, c + 1);
                 }
 schedstat_next:
                 m = bufgetline(m);
