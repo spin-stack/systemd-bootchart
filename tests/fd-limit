@@ -186,10 +186,10 @@ for t in "$d"/trace*; do
                 { echo "not ok - under $run, the last sample opens $again needed files again, not $((needed - room))"; exit 1; }
 done
 
-# Under 7, the sampler has room for its own few descriptors and one or two of a process's: every
-# open of a schedstat or a stat may find the limit reached with nothing cached and one needed file
-# kept, or none. Each process is still charted once, and the chart ends: a stat it cannot read
-# does not end the record.
+# Under 7 and 8, the sampler has room for its own few descriptors and one or two of a process's:
+# every open of a schedstat or a stat may find the limit reached with nothing cached and one needed
+# file kept, or none. Each process is still charted once, as having run nothing, and the chart
+# ends: a stat it cannot read does not end the record, and a thread first read late is not run.
 tiny=$d/tiny
 mkdir -p "$tiny/1/task"
 cp "$proc/vmstat" "$proc/schedstat" "$tiny"
@@ -197,22 +197,24 @@ cp "$proc/1/comm" "$proc/1/stat" "$proc/1/schedstat" "$tiny/1"
 for p in 1000 1001 1002; do
         worker "$tiny" $p
 done
-for o in -F -p; do
+for l in 7 8; do for o in -F -p; do
         rm -rf "$d/outtiny"; mkdir "$d/outtiny"
-        (ulimit -n 7; ASAN_OPTIONS=detect_leaks=0 exec timeout 20 ./systemd-bootchart --proc "$tiny" -o "$d/outtiny" -r -c -F $o -f 50 -n 10) >/dev/null 2>&1 ||
-                { echo "not ok - under 7 with $o, the sampler did not end: $?"; exit 1; }
-        python3 - "$d"/outtiny/*.json "$o" <<'PY'
-import collections, json, sys
-seen = collections.Counter(p["pid"] for p in json.load(open(sys.argv[1]))["processes"])
-bad = ["%d charted %d times" % (p, seen[p]) for p in (1000, 1001, 1002) if seen[p] != 1]
+        (ulimit -n $l; ASAN_OPTIONS=detect_leaks=0 exec timeout 20 ./systemd-bootchart --proc "$tiny" -o "$d/outtiny" -r -c -F $o -f 50 -n 10) >/dev/null 2>&1 ||
+                { echo "not ok - under $l with $o, the sampler did not end: $?"; exit 1; }
+        python3 - "$d"/outtiny/*.json "under $l with $o" <<'PY'
+import json, sys
+ps = json.load(open(sys.argv[1]))["processes"]
+bad = ["%d charted with cpu_ns %r, not once with 0" % (p, rows) for p in (1000, 1001, 1002)
+       for rows in [[r["cpu_ns"] for r in ps if r["pid"] == p]] if rows != [0]]
 for b in bad:
-    print("not ok - under 7 with %s, %s" % (sys.argv[2], b))
+    print("not ok - %s, %s" % (sys.argv[2], b))
 sys.exit(1 if bad else 0)
 PY
-done
+done; done
 
 # With no limit of its own, the system's file table is full from descriptor 128 on: an open fails
 # with ENFILE, which says what EMFILE does. Every process is still charted once.
+command -v "${CC:-cc}" >/dev/null || exit 77
 ${CC:-cc} -shared -fPIC -o "$d/enfile.so" "${srcdir:-.}/tests/enfile.c" -ldl
 mkdir "$d/outenfile"
 ENFILE_AT=128 LD_PRELOAD="$d/enfile.so" ASAN_OPTIONS=detect_leaks=0:verify_asan_link_order=0 \
