@@ -2,7 +2,8 @@
 # What a sample costs is mostly opening and closing files under /proc (#16). The sampler opens each
 # process's schedstat, comm, io and cgroup, its smaps_rollup with -p, and each thread's schedstat,
 # once, and reads them again while the process lives. Here 20 processes of 3 threads each run
-# while the chart does: no file under a process's directory that exists is opened twice.
+# while the chart does: no file under a process's directory is opened twice, and an io that does
+# not exist, as on a kernel without CONFIG_TASK_IO_ACCOUNTING, is looked for once.
 set -e
 if ! command -v strace >/dev/null; then
         [ -z "$CI" ] || { echo "not ok - CI has no strace to count the opens"; exit 1; }
@@ -25,7 +26,7 @@ for p in $pids; do
         put $p/stat "$p (worker$p) S 1 0 0\n"
         put $p/cgroup "0::/system.slice/w$p.service\n"
         put $p/cmdline ""
-        put $p/io "read_bytes: 0\nwrite_bytes: 0\n"
+        [ $p -ge 110 ] || put $p/io "read_bytes: 0\nwrite_bytes: 0\n"
         put $p/schedstat "1000 0 1\n"
         put $p/smaps_rollup "Pss:                 100 kB\n"
         put $p/task/1$p/schedstat "1000 0 1\n"

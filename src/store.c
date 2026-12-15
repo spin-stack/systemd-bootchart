@@ -337,15 +337,31 @@ static void pid_read_identity(int procfd, struct ps_struct *ps) {
         }
 }
 
-/* The process's read_bytes and write_bytes from /proc/PID/io, which a kernel without
- * CONFIG_TASK_IO_ACCOUNTING does not have; the sample keeps the last values then. */
+static bool io_read;
+
+/* Whether any process's /proc/PID/io was read. A kernel without CONFIG_TASK_IO_ACCOUNTING has
+ * none, and what each process read and wrote is then unknown, not zero. */
+bool io_counted(void) {
+        return io_read;
+}
+
+/* The process's read_bytes and write_bytes from /proc/PID/io; the sample keeps the last values
+ * when it cannot be read. A process whose io does not exist is not asked again: on a kernel
+ * without CONFIG_TASK_IO_ACCOUNTING none does. */
 static void pid_read_io(int procfd, struct ps_struct *ps, struct ps_sched_struct *sample) {
         char buf[512], name[64];
         char *line;
+        ssize_t n;
+
+        if (ps->no_io)
+                return;
 
         xsprintf(name, "%d/io", ps->pid);
-        if (cached_read(procfd, name, &ps->io, buf, sizeof(buf)) <= 0)
+        n = cached_read(procfd, name, &ps->io, buf, sizeof(buf));
+        ps->no_io = n == -ENOENT;
+        if (n <= 0)
                 return;
+        io_read = true;
 
         for (line = buf; line && *line; line = bufgetline(line)) {
                 const char *v;
