@@ -22,11 +22,13 @@ t() {
         fi
 }
 
-echo 1..6
+echo 1..7
 t ./systemd-bootchart -o "$d" -n 2 -r
 t ./systemd-bootchart -o "$d" -n 10 -r
 t ./systemd-bootchart -o "$d" -n 10 -r -p
 t ./systemd-bootchart -o "$d" -F -f 10 -n 10 -p -e --per-cpu -r
+# every sample overruns a 10 us interval: none waits
+t ./systemd-bootchart -o "$d" -f 100000 -n 50 -r
 
 # SIGHUP ends a chart early, and the sample it interrupted is the chart's last: no process was
 # last seen after it, and nothing it allocated leaks
@@ -55,7 +57,7 @@ uptime=`cut -d. -f1 /proc/uptime`
 if [ "$uptime" -lt 3600 ]; then
         t ./systemd-bootchart -o "$d" -n 2
 else
-        echo "ok 6 # SKIP absolute times, the host has been up ${uptime}s"
+        echo "ok 7 # SKIP absolute times, the host has been up ${uptime}s"
 fi
 
 if [ $test_failures -ne 0 ]; then
