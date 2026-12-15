@@ -69,7 +69,9 @@
     parameters and graph output.</para>
 
     <para>A line or a value that cannot be parsed is ignored with a
-    warning, and the lines and files after it are still read. Files
+    warning, and the lines and files after it are still read. A line
+    longer than <constant>LINE_MAX</constant> (2048 bytes with glibc)
+    is such a line, ignored whole. Files
     in the <filename>bootchart.conf.d</filename> directories whose
     names begin with a dot are not read.</para>
   </refsect1>
