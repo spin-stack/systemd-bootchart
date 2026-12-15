@@ -5,7 +5,9 @@
 # 2 ms waiting and 3 MB read, not what the counters held when the chart first saw the process.
 # A schedstat that reads nothing for a few samples, as a sample between a write's truncation and
 # its text finds it, does not make the process a new one, born in the chart with all it ran. Nor
-# does a schedstat the sampler could not open when it first saw the process.
+# does a schedstat the sampler could not open when it first saw the process. A process whose stat
+# could not be read until after the first sample is charted by its start time: one that started
+# before the chart did nothing in it the chart can tell, and one that started after did all it ran.
 set -e
 . "${0%/*}/chart.sh"
 mkdir -p "$proc/1/task"
@@ -35,8 +37,26 @@ put 3/comm "loader\n"
 put 3/stat "3 (loader) S 1 0 0\n"
 put 3/cgroup "0::/\n"
 put 3/io "read_bytes: 0\nwrite_bytes: 0\n"
+# processes listed whose stat cannot be read yet: an early one, started a tick before the sampler,
+# so that its start counts more ticks than the chart's start counts seconds
+mkdir -p "$proc/5/task" "$d/4/task"
+put 5/comm "early\n"
+put 5/cgroup "0::/\n"
+put 5/schedstat "85000000 0 10\n"
 
+hz=$(getconf CLK_TCK)
+stat() { # pid name starttime: the stat, its 22nd field the start
+        put "$1/stat" "$1 ($2) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 $3 0 0\n"
+}
+
+early=$(awk -v hz=$hz '{ printf "%d", $1 * hz - 1 }' /proc/uptime)
 chart -r -f 100
+# and one started in the chart, after the first sample
+start=$(awk -v hz=$hz '{ printf "%d", $1 * hz + 1 }' /proc/uptime)
+printf "late\n" > "$d/4/comm"
+printf "0::/\n" > "$d/4/cgroup"
+printf "5000000 0 1\n" > "$d/4/schedstat"
+mv "$d/4" "$proc/4"
 put 1/io "read_bytes: 53000000\nwrite_bytes: 0\n"
 put 3/schedstat "5000000 0 1\n"
 : > "$proc/1/schedstat"
@@ -46,6 +66,8 @@ put 1/schedstat "86000000 42000000 11\n"
 rm -r "$proc/2/task/3"
 sample
 put 3/schedstat "7000000 0 2\n"
+stat 5 early $early
+stat 4 late $start
 end_chart
 
 svg=$(echo "$d"/out/*.svg)
@@ -57,6 +79,10 @@ expect() { # file text
 expect "$svg" '<![CDATA[kworker]]> [1]<tspan class="run">1.0ms, 2.0ms waiting, 3.0MB read</tspan>'
 expect "$json" '"cpu_ns": 1000000, "wait_ns": 2000000, "read_bytes": 3000000,'
 expect "$svg" '<![CDATA[loader]]> [3]<tspan class="run">2.0ms'
+expect "$svg" '<![CDATA[late]]> [4]<tspan class="run">5.0ms</tspan>'
+grep -q '"pid": 4,.*"cpu_ns": 5000000,' "$json" || { echo "not ok - late: $(grep -o '"pid": 4,.*"cpu_ns": [0-9]*' "$json")"; fail=1; }
+grep -q '"pid": 5,.*"cpu_ns": 0,' "$json" || { echo "not ok - early: $(grep -o '"pid": 5,.*"cpu_ns": [0-9]*' "$json")"; fail=1; }
+! grep -F '[5]<tspan' "$svg" || { echo "not ok - early is drawn"; fail=1; }
 [ "$(grep -c '"pid": 3,' "$json")" = 1 ] || { echo "not ok - the loader is $(grep -c '"pid": 3,' "$json") records"; fail=1; }
 # it ran nothing the chart can tell, not less than nothing
 grep -q '"pid": 2,.*"cpu_ns": 0, "wait_ns": 0,' "$json" || { echo "not ok - the worker that lost a thread has $(grep -o '"pid": 2,.*"cpu_ns": [-0-9]*' "$json" | sed 's/.*cpu_ns/cpu_ns/')"; fail=1; }
