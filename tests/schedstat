@@ -4,7 +4,8 @@
 # is no reading, for a process as for a thread: it adds no sample, and a process does not take the
 # run or wait time of the process read before it. In /proc/schedstat, a line whose 8th and 9th
 # fields are not numbers is no CPU's reading, and the CPUs after it are still charted. A CPU that
-# goes offline keeps its row.
+# goes offline keeps its row. A CPU's amounts are large enough that its bar is drawn however far
+# apart the samples are.
 set -e
 d=$(mktemp -d)
 trap 'kill $sampler 2>/dev/null || :; rm -rf "$d"' EXIT
@@ -58,7 +59,7 @@ printf "2000000 0 2\n" 1<> "$proc/4/schedstat"
 printf "9000000 x 1\n" 1<> "$proc/4/task/5/schedstat"
 printf "$word 0 1\n" 1<> "$proc/4/task/6/schedstat"
 # cpu3 goes offline
-cpus 1000000 2000000 3000000 4000000 "" > "$d/schedstat"
+cpus 1000000000000 2000000000000 3000000000000 4000000000000 "" > "$d/schedstat"
 mv "$d/schedstat" "$proc/schedstat"
 # born in the chart, so that all a sample of theirs held would be charted
 for pid in 2 3 7 8 9 10 11; do
@@ -78,7 +79,7 @@ if chart["cpus"] != 4:
     bad.append("the chart has %r CPUs" % chart["cpus"])
 # cpu0's and cpu2's run and wait, before and after /proc/schedstat is replaced
 totals = sorted({(s[1], s[2]) for s in chart["samples"]})
-if totals != [(0, 0), (4000000, 6000000)]:
+if totals != [(0, 0), (4000000000000, 6000000000000)]:
     bad.append("the samples' CPU run and wait are %r" % totals)
 graphs = {}
 for g in svg.split("<!-- CPU utilization graph -->")[1:]:
