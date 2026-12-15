@@ -89,6 +89,7 @@ EXTRA_DIST = \
 	tests/growth \
 	tests/tables \
 	tests/reused-pid \
+	tests/chart-start \
 	tests/chart.sh \
 	.github/growth
 
@@ -214,7 +215,8 @@ TESTS = \
 	tests/conf \
 	tests/growth \
 	tests/tables \
-	tests/reused-pid
+	tests/reused-pid \
+	tests/chart-start
 
 substitutions = \
 	'|rootlibexecdir=$(rootlibexecdir)|'
