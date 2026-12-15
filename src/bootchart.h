@@ -107,6 +107,7 @@ struct ps_struct {
         int schedstat;
         int comm;
         int io;
+        bool no_io;
         int cgroup_fd;
         struct ps_thread *threads;
         size_t n_threads, n_threads_allocated;
@@ -124,7 +125,7 @@ struct ps_struct {
         struct ps_sched_struct *first;
         struct ps_sched_struct *last;
 
-        /* it was not there at the first sample that saw any process */
+        /* it started after the first sample that saw any process */
         bool born_in_chart;
 
         /* largest PSS size found */

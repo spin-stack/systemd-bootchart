@@ -24,6 +24,8 @@
  *
  * A process's cpu_ns, wait_ns, read_bytes and write_bytes are what it did while the chart ran,
  * as its label says, counted for one already running from the first sample that read them.
+ * read_bytes and write_bytes are null when no process's /proc/PID/io could be read, as on a
+ * kernel without CONFIG_TASK_IO_ACCOUNTING.
  * first_seen and last_seen are the times of the samples that saw it first and last.
  */
 
@@ -119,15 +121,17 @@ int json_do(FILE *of,
                 json_string(of, ps->cgroup);
                 fputs(", \"unit\": ", of);
                 json_string(of, ps_unit(ps));
-                fprintf(of, ", \"first_seen\": %.4f, \"last_seen\": %.4f, \"cpu_ns\": %.0f, \"wait_ns\": %.0f, "
-                        "\"read_bytes\": %" PRIu64 ", \"write_bytes\": %" PRIu64 ", \"pss_max_kb\": %d}",
+                fprintf(of, ", \"first_seen\": %.4f, \"last_seen\": %.4f, \"cpu_ns\": %.0f, \"wait_ns\": %.0f, ",
                         ps->first->sampledata->sampletime - graph_start,
                         ps->last->sampledata->sampletime - graph_start,
                         ps_cpu_ns(ps),
-                        ps_wait_ns(ps),
-                        ps_read_bytes(ps),
-                        ps_write_bytes(ps),
-                        ps->pss_max);
+                        ps_wait_ns(ps));
+                if (io_counted())
+                        fprintf(of, "\"read_bytes\": %" PRIu64 ", \"write_bytes\": %" PRIu64 ", ",
+                                ps_read_bytes(ps), ps_write_bytes(ps));
+                else
+                        fputs("\"read_bytes\": null, \"write_bytes\": null, ", of);
+                fprintf(of, "\"pss_max_kb\": %d}", ps->pss_max);
                 sep = ",\n";
         }
         fputs("\n]}\n", of);
