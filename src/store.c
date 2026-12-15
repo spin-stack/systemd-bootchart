@@ -100,10 +100,12 @@ static int pid_cmdline_strscpy(int procfd, char *buffer, size_t buf_len, int pid
 }
 
 /* Descriptors kept from one sample to the next. A process's own schedstat, and its smaps with -p,
- * are needed: the sampler keeps them as it always has. Its comm, io, cgroup and its threads'
- * schedstat are a cache that makes a sample cheaper, and may never cost a needed open: it grows
- * only while it leaves room below the limit for the needed ones and 128 more, and a needed open
- * that finds no descriptor closes the whole cache and halves how large it may grow. */
+ * are needed: the sampler keeps them while they leave 128 below the limit, and reads and closes
+ * the ones opened beyond, so that a limit below one per process still lets every process be
+ * read. Its comm, io, cgroup and its threads' schedstat are a cache that makes a sample cheaper,
+ * and may never cost a needed open: it grows only while it leaves room below the limit for the
+ * needed ones and 128 more, and a needed open that finds no descriptor closes the whole cache and
+ * halves how large it may grow. */
 static unsigned n_needed, n_cached, max_cached, fd_limit;
 static struct ps_struct *kept_ps_first;
 
@@ -119,8 +121,12 @@ static void kept_init(struct ps_struct *ps_first) {
         max_cached = fd_limit;
 }
 
+static bool leaves_room(unsigned kept) {
+        return kept + 128 < fd_limit;
+}
+
 static bool cache_has_room(void) {
-        return n_cached < max_cached && n_needed + n_cached + 128 < fd_limit;
+        return n_cached < max_cached && leaves_room(n_needed + n_cached);
 }
 
 static int cached_close(int fd) {
@@ -691,6 +697,10 @@ schedstat_next:
                 int pid = pids[i];
                 struct ps_struct *ps;
                 struct stat task_st;
+                _cleanup_close_ int schedstat_once = -1;
+                _cleanup_fclose_ FILE *smaps_once = NULL;
+                FILE *smaps;
+                int schedstat;
 
                 ps = ps_first;
                 while (ps->next_running) {
@@ -787,15 +797,20 @@ schedstat_next:
                  * iteration */
 
                 /* rt, wt */
-                if (ps->schedstat < 0) {
+                schedstat = ps->schedstat;
+                if (schedstat < 0) {
                         sprintf(filename, "%d/schedstat", pid);
-                        ps->schedstat = open_needed(procfd, filename, O_RDONLY);
-                        if (ps->schedstat < 0)
+                        schedstat = open_needed(procfd, filename, O_RDONLY);
+                        if (schedstat < 0)
                                 continue;
-                        n_needed++;
+                        if (leaves_room(n_needed)) {
+                                ps->schedstat = schedstat;
+                                n_needed++;
+                        } else
+                                schedstat_once = schedstat;
                 }
 
-                s = pread(ps->schedstat, buf, sizeof(buf) - 1, 0);
+                s = pread(schedstat, buf, sizeof(buf) - 1, 0);
                 if (s < 0 && errno == ESRCH) {
                         /* the process this was opened for is gone, and the pid listed is another's:
                          * this record ends, and the next sample starts the new process's own */
@@ -885,7 +900,8 @@ schedstat_next:
                         continue;
 
                 /* Pss */
-                if (!ps->smaps) {
+                smaps = ps->smaps;
+                if (!smaps) {
                         /* smaps_rollup was introduced in kernel 4.14 */
                         sprintf(filename, "%d/smaps_rollup", pid);
                         fd = open_needed(procfd, filename, O_RDONLY);
@@ -896,15 +912,19 @@ schedstat_next:
                         }
                         if (fd < 0)
                                 continue;
-                        ps->smaps = fdopen(fd, "re");
-                        if (!ps->smaps) {
+                        smaps = fdopen(fd, "re");
+                        if (!smaps) {
                                 close(fd);
                                 continue;
                         }
-                        n_needed++;
-                        setvbuf(ps->smaps, smaps_buf, _IOFBF, sizeof(smaps_buf));
+                        setvbuf(smaps, smaps_buf, _IOFBF, sizeof(smaps_buf));
+                        if (leaves_room(n_needed)) {
+                                ps->smaps = smaps;
+                                n_needed++;
+                        } else
+                                smaps_once = smaps;
                 } else {
-                        rewind(ps->smaps);
+                        rewind(smaps);
                 }
 
                 /* Sum all 'Pss:' lines (this is needed when we are not
@@ -913,7 +933,7 @@ schedstat_next:
                  * present.
                  */
                 ps->sample->pss = 0;
-                while (fgets(buf, sizeof(buf), ps->smaps) != NULL) {
+                while (fgets(buf, sizeof(buf), smaps) != NULL) {
                         if(strncmp(buf, "Pss:", 4) == 0) {
                                 /* read the Pss line */
                                 ps->sample->pss += atoi(buf + 4);
