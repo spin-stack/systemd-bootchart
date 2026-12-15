@@ -82,6 +82,7 @@ EXTRA_DIST = \
 	tests/initcall \
 	tests/before-chart \
 	tests/exited-thread \
+	tests/hup-first \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost \
@@ -207,6 +208,7 @@ TESTS = \
 	tests/initcall \
 	tests/before-chart \
 	tests/exited-thread \
+	tests/hup-first \
 	tests/opens \
 	tests/fd-limit \
 	tests/sample-cost \
