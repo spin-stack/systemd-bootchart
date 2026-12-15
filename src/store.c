@@ -549,7 +549,8 @@ static int read_pids(DIR *proc, int **pids, size_t *allocated) {
                 (*pids)[n++] = pid;
         }
 
-        qsort(*pids, n, sizeof(int), pid_compare);
+        if (n > 0)
+                qsort(*pids, n, sizeof(int), pid_compare);
         return n;
 }
 

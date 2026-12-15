@@ -1116,6 +1116,8 @@ static void svg_ps_bars(FILE *of,
                 if (ps->pid == pid)
                         break;
         }
+        if (ps == ps_first)
+                return;
 
         /* need to know last node first */
         ps->sample = ps->first;

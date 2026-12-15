@@ -1,0 +1,25 @@
+#! /bin/sh
+# A chart in which no process could be sampled, as when the sampler outruns the boot or its
+# fixture, still draws its header and system graphs, an empty process graph and empty top lists,
+# and writes JSON with no processes (#60).
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc" "$d/out"
+printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
+printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3 >/dev/null 2>"$d/err" ||
+        { cat "$d/err"; exit 1; }
+
+svg=$(echo "$d"/out/*.svg)
+json=$(echo "$d"/out/*.json)
+fail=0
+! grep -F 'runtime error' "$d/err" || { echo "not ok - undefined behavior"; fail=1; }
+grep -qF '</svg>' "$svg" || { echo "not ok - the SVG is not whole"; fail=1; }
+grep -qF 'Top CPU consumers:' "$svg" || { echo "not ok - no top lists"; fail=1; }
+! grep -qF '<tspan class="run">' "$svg" || { echo "not ok - the SVG charts a process"; fail=1; }
+python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["processes"] != [])' "$json" ||
+        { echo "not ok - the JSON lists processes"; fail=1; }
+exit $fail
