@@ -75,30 +75,6 @@ static char *bufgetline(char *buf) {
         return c;
 }
 
-static int open_needed(int dirfd, const char *path, int flags);
-
-static int pid_cmdline_strscpy(int procfd, char *buffer, size_t buf_len, int pid) {
-        char filename[PATH_MAX];
-        _cleanup_close_ int fd = -1;
-        ssize_t n;
-
-        sprintf(filename, "%d/cmdline", pid);
-        fd = open_needed(procfd, filename, O_RDONLY);
-        if (fd < 0)
-                return -errno;
-
-        n = read(fd, buffer, buf_len-1);
-        if (n > 0) {
-                int i;
-                for (i = 0; i < n; i++)
-                        if (buffer[i] == '\0')
-                                buffer[i] = ' ';
-                buffer[n] = '\0';
-        }
-
-        return 0;
-}
-
 /* Descriptors kept from one sample to the next. A process's own schedstat, and its smaps with -p,
  * are needed: the sampler keeps them as it always has, and a kept schedstat that fails with ESRCH
  * says its pid is another process's now, as the start in its stat does for one opened later. Only
@@ -349,8 +325,18 @@ static void pid_read_identity(int procfd, struct ps_struct *ps) {
                 }
         }
 
-        if (arg_show_cmdline)
-                pid_cmdline_strscpy(procfd, ps->name, sizeof(ps->name), ps->pid);
+        /* its arguments, each ended by a NUL; a kernel thread has none and keeps its comm */
+        if (arg_show_cmdline) {
+                char cmdline[sizeof(ps->name)];
+                ssize_t n = pid_read(procfd, ps->pid, "cmdline", cmdline, sizeof(cmdline));
+
+                if (n > 0) {
+                        for (ssize_t i = 0; i < n; i++)
+                                if (cmdline[i] == '\0')
+                                        cmdline[i] = ' ';
+                        strscpy(ps->name, sizeof(ps->name), cmdline);
+                }
+        }
 
         if (arg_show_cgroup) {
                 char *cgroup = pid_cgroup(procfd, ps);
