@@ -1,8 +1,10 @@
 #! /bin/sh
-# With -p, the memory graph draws the processes that hold 2 MB or less as one grey block of what
-# they hold together, the first process among them (#73). Each process drawn on its own above it
-# is labelled at the middle of its block where it starts to be drawn on its own: at the first
-# sample, when it grows, or when it appears after every process before it has gone.
+# With -p, the memory graph draws the processes that hold 2 MB or less, 2 MB included, as one grey
+# block of what they hold together, the first process among them (#73). Each process drawn on its
+# own above it has a colour of its own, the same at every instant, and is labelled at the middle of
+# its block where it starts to be drawn on its own: at the first sample, when it grows, or when it
+# appears after every process before it has gone, even beside one whose schedstat could not be
+# read. An instant at which no process was sampled draws no block.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -10,7 +12,7 @@ proc=$d/proc
 mkdir -p "$proc" "$d/out"
 printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
 printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
-process() { # pid comm ppid pss-kb: built aside, then moved in whole
+process() { # pid comm ppid pss-kb [nosched]: built aside, then moved in whole
         p=$d/$1
         mkdir -p "$p/task"
         echo "$2" > "$p/comm"
@@ -18,11 +20,20 @@ process() { # pid comm ppid pss-kb: built aside, then moved in whole
         : > "$p/cmdline"
         printf "read_bytes: 0\nwrite_bytes: 0\n" > "$p/io"
         echo "Pss: $4 kB" > "$p/smaps_rollup"
-        echo "1000 0 1" > "$p/schedstat"
+        [ -n "$5" ] || echo "1000 0 1" > "$p/schedstat"
         mv "$p" "$proc/$1"
 }
+fds() {
+        ls -l /proc/$(tr -d ' ' < /proc/$t/task/$t/children)/fd 2>/dev/null
+}
 sampled() { # the sampler keeps smaps open from the sample that first sees a process
-        until ls -l /proc/$(tr -d ' ' < /proc/$t/task/$t/children)/fd 2>/dev/null | grep -qF "$proc/$1/smaps_rollup"; do
+        until fds | grep -qF "$proc/$1/smaps_rollup"; do
+                kill -0 $t
+                sleep 0.01
+        done
+}
+unlisted() { # and closes a process's files in the first sample that does not list it
+        while fds | grep -q "$proc/[0-9]"; do
                 kill -0 $t
                 sleep 0.01
         done
@@ -31,34 +42,55 @@ process 1 init 0 500
 process 2 small 1 800
 process 3 big 1 50000
 process 4 mid 1 30000
+process 5 edge 1 2000
 
 timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -f 10 -n 30 >/dev/null &
 t=$!
-# the graph starts at the second sample: pid 5 holds nothing, and once a later sample has seen it,
+# the graph starts at the second sample: pid 6 holds nothing, and once a later sample has seen it,
 # that sample, the first drawn or after it, has read pid 2 as small
-sampled 4
-process 5 empty 1 0
 sampled 5
-printf "Pss: 40000 kB\n" 1<> "$proc/2/smaps_rollup"
-# a sample that lists pid 6 has read pid 2 grown; then all go, and pid 7 is the only one sampled
-process 6 sync 1 0
+process 6 empty 1 0
 sampled 6
-rm -rf "$proc/1" "$proc/2" "$proc/3" "$proc/4" "$proc/5" "$proc/6"
-process 7 late 1 20000
+printf "Pss: 40000 kB\n" 1<> "$proc/2/smaps_rollup"
+# a sample that lists pid 7 has read pid 2 grown; then all go, and a sample lists none
+process 7 sync 1 0
 sampled 7
+rm -rf "$proc/1" "$proc/2" "$proc/3" "$proc/4" "$proc/5" "$proc/6" "$proc/7"
+unlisted
+# pid 8, whose schedstat cannot be read, and pid 9 are first listed by the same sample
+s=$(tr -d ' ' < /proc/$t/task/$t/children)
+kill -STOP $s
+until grep -q '^State:.*stopped' /proc/$s/status; do sleep 0.01; done
+process 8 nosched 1 0 x
+process 9 late 1 20000
+kill -CONT $s
+sampled 9
 wait $t
 
 python3 - "$d"/out/*.svg <<'PY'
 import re, sys
 svg = open(sys.argv[1]).read()
 graph = svg[svg.index('Memory allocation - Pss'):svg.index('PSS map')]
-rects = re.findall(r'<rect class="clrw" style="fill: ([^"]+)" x="[^"]+" y="([^"]+)" width="[^"]+" height="([^"]+)"', graph)
-middles = [float(y) + float(h) / 2 for _, y, h in rects]
+rects = re.findall(r'<rect class="clrw" style="fill: ([^"]+)" x="([^"]+)" y="([^"]+)" width="[^"]+" height="([^"]+)"', graph)
+middles = [float(y) + float(h) / 2 for _, _, y, h in rects]
 # big's 50000 kB is the tallest block: it gives the scale
-per_kb = max(float(h) for _, _, h in rects) / 50000
-grey = [float(h) / per_kb for fill, _, h in rects if fill == "rgb(64,64,64)"]
-if abs(grey[0] - 1300) > 1 or not any(abs(g - 500) <= 1 for g in grey):
-    sys.exit("not ok - the grey block holds %s kB, not 1300 kB then 500 kB" % grey)
+per_kb = max(float(h) for _, _, _, h in rects) / 50000
+GREY = "rgb(64,64,64)"
+grey = [float(h) / per_kb for fill, _, _, h in rects if fill == GREY]
+if abs(grey[0] - 3300) > 1 or not any(abs(g - 2500) <= 1 for g in grey):
+    sys.exit("not ok - the grey block holds %s kB, not 3300 kB then 2500 kB" % grey)
+fills = {}
+for fill, _, _, h in rects:
+    if fill != GREY:
+        fills.setdefault(round(float(h) / per_kb), set()).add(fill)
+if sorted(fills) != [20000, 30000, 40000, 50000] or len(set.union(*fills.values())) != 4 \
+        or any(len(f) != 1 for f in fills.values()):
+    sys.exit("not ok - blocks by kB and fill %s, not late, mid, small grown and big, one fill each" % fills)
+drawn = {}
+for fill, x, _, h in rects:
+    drawn[x] = drawn.get(x, 0) + float(h)
+if not any(h == 0 for h in drawn.values()):
+    sys.exit("not ok - a block drawn at every instant, also the one that sampled no process")
 labels = re.findall(r'<text x="[^"]+" y="([^"]+)"><!\[CDATA\[(.*?)\]\]>', graph)
 if sorted(name for _, name in labels) != ["big", "late", "mid", "small"]:
     sys.exit("not ok - labels %s, not big, late, mid and small" % labels)

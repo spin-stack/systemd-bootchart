@@ -332,6 +332,12 @@ static char* xml_comment_encode(const char* name) {
         return enc_name;
 }
 
+/* a process holding this little at an instant (2 MB at the default scale) is not drawn on its own:
+ * it is in the grey block with the other small ones */
+static bool pss_is_small(int pss) {
+        return pss <= 100 * arg_scale_y;
+}
+
 /* the first sample taken at one instant, which leads to the others taken then through cross, or
  * NULL when no process was sampled then */
 static struct ps_sched_struct *first_sample_at(struct ps_struct *ps_first,
@@ -352,7 +358,7 @@ static int small_pss_at(struct ps_struct *ps_first, struct list_sample_data *at)
         int pss = 0;
 
         for (s = first_sample_at(ps_first, at); s; s = s->cross)
-                if (s->pss <= (100 * arg_scale_y))
+                if (pss_is_small(s->pss))
                         pss += s->pss;
         return pss;
 }
@@ -411,7 +417,7 @@ static void svg_pss_graph(FILE *of,
 
                 /* now plot the ones that are of significant size */
                 for (s_at = first_sample_at(ps_first, sampledata); s_at; s_at = s_at->cross) {
-                        if (s_at->pss <= (100 * arg_scale_y))
+                        if (pss_is_small(s_at->pss))
                                 continue;
                         top = bottom + s_at->pss;
                         fprintf(of, "    <rect class=\"clrw\" style=\"fill: %s\" x=\"%.03f\" y=\"%.03f\" width=\"%.03f\" height=\"%.03f\" />\n",
@@ -439,11 +445,11 @@ static void svg_pss_graph(FILE *of,
 
                 /* now plot the ones that are of significant size */
                 for (s_at = first_sample_at(ps_first, sampledata); s_at; s_at = s_at->cross) {
-                        if (s_at->pss <= (100 * arg_scale_y))
+                        if (pss_is_small(s_at->pss))
                                 continue;
                         top = bottom + s_at->pss;
                         /* draw a label with the process / PID */
-                        if ((i == 1) || (s_at->prev->pss <= (100 * arg_scale_y)))
+                        if ((i == 1) || pss_is_small(s_at->prev->pss))
                                 fprintf(of, "  <text x=\"%.03f\" y=\"%.03f\"><![CDATA[%s]]> [%i]</text>\n",
                                         time_to_graph(sampledata->sampletime - graph_start),
                                         kb_to_graph(1000000.0 - bottom - ((top -  bottom) / 2)),
