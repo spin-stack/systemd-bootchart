@@ -62,8 +62,9 @@ Each run writes `bootchart-DATE.svg` and `bootchart-DATE.json`. The options are 
 `systemd-bootchart(1)` and the configuration in `bootchart.conf(5)`.
 
 The kernel needs `CONFIG_SCHEDSTATS`. `CONFIG_TASK_IO_ACCOUNTING` adds each process's disk reads
-and writes, and `CONFIG_PSI` adds the pressure graphs. Without the first the disk amounts read
-zero; without the second, or with `psi=0` on the command line, the pressure graphs are left out.
+and writes, and `CONFIG_PSI` adds the pressure graphs. Without the first the chart says it does
+not know the disk amounts and the JSON writes them as null; without the second, or with `psi=0`
+on the command line, the pressure graphs are left out.
 
 ## What is different from upstream
 
