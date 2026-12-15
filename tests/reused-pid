@@ -2,7 +2,9 @@
 # A pid is given again once its process is gone. A process that takes the pid of one the chart saw
 # run is a process of its own: the chart shows both, each with what it ran. Here a victim runs and
 # exits, and the next process forked takes its pid before the next sample, as a boot's pids do once
-# they wrap. In a pid namespace of its own, ns_last_pid says which pid the next fork gets.
+# they wrap. In a pid namespace of its own, ns_last_pid says which pid the next fork gets. The
+# sampler tells the two apart by the victim's schedstat, which it keeps open: under a limit of 64
+# descriptors it still has room to keep one for each of the namespace's processes.
 set -e
 if [ "$1" != --namespace ]; then
         if ! unshare -rpf --mount-proc true 2>/dev/null; then
@@ -21,7 +23,7 @@ ln -s /bin/sh "$d/victim"
 ln -s /bin/sh "$d/newcomer"
 burn='i=0; while [ $i -lt 400000 ]; do i=$((i + 1)); done'
 
-./systemd-bootchart -o "$d/out" -r -f 20 -n 60 >/dev/null &
+(ulimit -n 64; exec ./systemd-bootchart -o "$d/out" -r -f 20 -n 60 >/dev/null) &
 sampler=$!
 sleep 0.3
 "$d/victim" -c "$burn" &

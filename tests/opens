@@ -1,9 +1,10 @@
 #! /bin/sh
-# What a sample costs is mostly opening and closing files under /proc (#16). The sampler opens each
-# process's schedstat, comm, io and cgroup, and each thread's schedstat, once, and reads them again
-# with pread while the process lives. Here 20 processes of 3 threads each run while the chart does:
-# no file under a process's directory is opened twice, and an io that does not exist, as on a
-# kernel without CONFIG_TASK_IO_ACCOUNTING, is looked for once.
+# What a sample costs is mostly opening and closing files under /proc (#16). The sampler reads each
+# process's stat when it first sees it. It opens its schedstat, comm, io and cgroup, its
+# smaps_rollup with -p, and each thread's schedstat, once, and reads them again while the process
+# lives. Here 20 processes of 3 threads each run while the chart does: no file under a process's
+# directory is opened twice, and an io that does not exist, as on a kernel without
+# CONFIG_TASK_IO_ACCOUNTING, is looked for once.
 set -e
 if ! command -v strace >/dev/null; then
         [ -z "$CI" ] || { echo "not ok - CI has no strace to count the opens"; exit 1; }
@@ -28,6 +29,7 @@ for p in $pids; do
         put $p/cmdline ""
         [ $p -ge 110 ] || put $p/io "read_bytes: 0\nwrite_bytes: 0\n"
         put $p/schedstat "1000 0 1\n"
+        put $p/smaps_rollup "Pss:                 100 kB\n"
         put $p/task/1$p/schedstat "1000 0 1\n"
         put $p/task/2$p/schedstat "1000 0 1\n"
 done
@@ -59,16 +61,16 @@ bump() {
 ticker=$!
 
 ASAN_OPTIONS=detect_leaks=0 strace -f -qq -e trace=openat -o "$d/trace" \
-        ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 50 -n 25 >/dev/null
+        ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -p -f 50 -n 25 >/dev/null
 kill $ticker
 
 for p in $pids; do
-        for f in $p/schedstat $p/comm $p/io $p/cgroup 1$p/schedstat 2$p/schedstat; do
+        for f in $p/stat $p/schedstat $p/smaps_rollup $p/comm $p/io $p/cgroup 1$p/schedstat 2$p/schedstat; do
                 echo "$f"
         done
 done > "$d/files"
 
 # openat(3, "100/comm", ...) under the proc directory, openat(N, "1100/schedstat", ...) under a
 # task directory
-grep -o 'openat([0-9]*, "[0-9]*/[a-z]*"' "$d/trace" | sed 's/.*"\(.*\)"/\1/' | sort | uniq -c |
+grep -o 'openat([0-9]*, "[0-9]*/[a-z_]*"' "$d/trace" | sed 's/.*"\(.*\)"/\1/' | sort | uniq -c |
         awk 'NR==FNR { want[$1] = 1; next } ($2 in want) && $1 > 1 { print "not ok - " $2 " opened " $1 " times"; bad = 1 } END { exit bad }' "$d/files" -
