@@ -1,10 +1,11 @@
 #! /bin/sh
-# With -p, the memory graph draws the processes that hold 2 MB or less, 2 MB included, as one grey
-# block of what they hold together, the first process among them (#73). Each process drawn on its
-# own above it has a colour of its own, the same at every instant, and is labelled at the middle of
-# its block where it starts to be drawn on its own: at the first sample, when it grows, or when it
-# appears after every process before it has gone, even beside one whose schedstat could not be
-# read. An instant at which no process was sampled draws no block.
+# With -p, the memory graph draws the processes that hold 100 kB per unit of -y or less (1 MB at
+# -y 10, 1 MB included) as one grey block of what they hold together, the first process among them
+# (#73). Each process drawn on its own above it has a colour of its own, the same at every instant
+# whichever process is listed before it, and is labelled at the middle of its block where it starts
+# to be drawn on its own: at the first sample, when it grows, or when it appears after every process
+# before it has gone, even beside one whose schedstat could not be read. An instant at which no
+# process was sampled draws no block.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -33,7 +34,7 @@ sampled() { # the sampler keeps smaps open from the sample that first sees a pro
         done
 }
 unlisted() { # and closes a process's files in the first sample that does not list it
-        while fds | grep -q "$proc/[0-9]"; do
+        while fds | grep -q "$proc/$1"; do
                 kill -0 $t
                 sleep 0.01
         done
@@ -42,9 +43,9 @@ process 1 init 0 500
 process 2 small 1 800
 process 3 big 1 50000
 process 4 mid 1 30000
-process 5 edge 1 2000
+process 5 edge 1 1000
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -f 10 -n 30 >/dev/null &
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -y 10 -f 10 -n 30 >/dev/null &
 t=$!
 # the graph starts at the second sample: pid 6 holds nothing, and once a later sample has seen it,
 # that sample, the first drawn or after it, has read pid 2 as small
@@ -52,11 +53,14 @@ sampled 5
 process 6 empty 1 0
 sampled 6
 printf "Pss: 40000 kB\n" 1<> "$proc/2/smaps_rollup"
-# a sample that lists pid 7 has read pid 2 grown; then all go, and a sample lists none
-process 7 sync 1 0
+# a sample that lists pid 7, 1 kB over the grey block's most, has read pid 2 grown
+process 7 sync 1 1001
 sampled 7
-rm -rf "$proc/1" "$proc/2" "$proc/3" "$proc/4" "$proc/5" "$proc/6" "$proc/7"
-unlisted
+# pid 3 goes, and a sample lists pid 4 after pid 2; then all go, and a sample lists none
+rm -rf "$proc/3"
+unlisted 3/
+rm -rf "$proc/1" "$proc/2" "$proc/4" "$proc/5" "$proc/6" "$proc/7"
+unlisted '[0-9]'
 # pid 8, whose schedstat cannot be read, and pid 9 are first listed by the same sample
 s=$(tr -d ' ' < /proc/$t/task/$t/children)
 kill -STOP $s
@@ -77,23 +81,23 @@ middles = [float(y) + float(h) / 2 for _, _, y, h in rects]
 per_kb = max(float(h) for _, _, _, h in rects) / 50000
 GREY = "rgb(64,64,64)"
 grey = [float(h) / per_kb for fill, _, _, h in rects if fill == GREY]
-if abs(grey[0] - 3300) > 1 or not any(abs(g - 2500) <= 1 for g in grey):
-    sys.exit("not ok - the grey block holds %s kB, not 3300 kB then 2500 kB" % grey)
+if abs(grey[0] - 2300) > 1 or not any(abs(g - 1500) <= 1 for g in grey):
+    sys.exit("not ok - the grey block holds %s kB, not 2300 kB then 1500 kB" % grey)
 fills = {}
 for fill, _, _, h in rects:
     if fill != GREY:
         fills.setdefault(round(float(h) / per_kb), set()).add(fill)
-if sorted(fills) != [20000, 30000, 40000, 50000] or len(set.union(*fills.values())) != 4 \
+if sorted(fills) != [1001, 20000, 30000, 40000, 50000] or len(set.union(*fills.values())) != 5 \
         or any(len(f) != 1 for f in fills.values()):
-    sys.exit("not ok - blocks by kB and fill %s, not late, mid, small grown and big, one fill each" % fills)
+    sys.exit("not ok - blocks by kB and fill %s, not sync, late, mid, small grown and big, one fill each" % fills)
 drawn = {}
 for fill, x, _, h in rects:
     drawn[x] = drawn.get(x, 0) + float(h)
 if not any(h == 0 for h in drawn.values()):
     sys.exit("not ok - a block drawn at every instant, also the one that sampled no process")
 labels = re.findall(r'<text x="[^"]+" y="([^"]+)"><!\[CDATA\[(.*?)\]\]>', graph)
-if sorted(name for _, name in labels) != ["big", "late", "mid", "small"]:
-    sys.exit("not ok - labels %s, not big, late, mid and small" % labels)
+if sorted(name for _, name in labels) != ["big", "late", "mid", "small", "sync"]:
+    sys.exit("not ok - labels %s, not big, late, mid, small and sync" % labels)
 off = [(name, y) for y, name in labels if all(abs(float(y) - m) > 0.002 for m in middles)]
 if off:
     sys.exit("not ok - labels %s not at the middle of a block (%s)" % (off, sorted(middles)))
