@@ -583,8 +583,9 @@ int log_sample(DIR *proc,
         int procfd;
         int taskfd = -1;
         static int *pids = NULL;
-        /* a sample has seen processes: as PID 1, the sampler starts before /proc is mounted */
-        static bool seen_processes = false;
+        /* the time of the first sample that saw processes: as PID 1, the sampler starts before
+         * /proc is mounted */
+        static double chart_start = 0;
         static size_t pids_allocated = 0;
         int n_pids, i;
 
@@ -703,14 +704,18 @@ schedstat_next:
                 /* end of our LL? then append a new record, once its stat says its parent */
                 if (ps->pid != pid) {
                         struct ps_struct *parent, **ps_next;
+                        unsigned long long start;
+                        int k;
 
-                        /* ppid, after the comm in parentheses, which can hold spaces and
-                         * parentheses of its own, so after the last ')' */
+                        /* ppid and starttime, after the comm in parentheses, which can hold
+                         * spaces and parentheses of its own, so after the last ')' */
                         if (pid_read(procfd, pid, "stat", buf, sizeof(buf)) <= 0)
                                 continue;
 
                         m = strrchr(buf, ')');
-                        if (!m || sscanf(m + 1, " %*c %i", &p) != 1)
+                        k = m ? sscanf(m + 1, " %*c %i %*s %*s %*s %*s %*s %*s %*s %*s %*s"
+                                       " %*s %*s %*s %*s %*s %*s %*s %*s %llu", &p, &start) : 0;
+                        if (k < 1)
                                 continue;
 
                         /* find the insertion point for the last item */
@@ -727,7 +732,13 @@ schedstat_next:
 
                         ps = *ps_next;
                         ps->pid = pid;
-                        ps->born_in_chart = seen_processes;
+                        /* Started after the chart's first sample. A process first read later
+                         * may have run before it, when its first read failed: its start time,
+                         * in clock ticks since boot, says, and a start in the tick the chart
+                         * began in counts as in it. A stat without one, as a --proc fixture's,
+                         * is taken by when it was first read. */
+                        ps->born_in_chart = chart_start > 0 &&
+                                !(k == 2 && start + 1 <= chart_start * sysconf(_SC_CLK_TCK));
                         ps->schedstat = ps->comm = ps->io = ps->cgroup_fd = -1;
 
                         ps->sample = new0(struct ps_sched_struct, 1);
@@ -926,8 +937,8 @@ schedstat_next:
         }
 
         garbage_collect_dead_processes(ps_first);
-        if (ps_first->next_ps)
-                seen_processes = true;
+        if (ps_first->next_ps && chart_start == 0)
+                chart_start = sampledata->sampletime;
 
         return 0;
 }

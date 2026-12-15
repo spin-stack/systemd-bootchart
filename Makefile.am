@@ -91,6 +91,7 @@ EXTRA_DIST = \
 	tests/reused-pid \
 	tests/no-process \
 	tests/pss-graph \
+	tests/chart-start \
 	.github/growth
 
 MANPAGES = man/bootchart.conf.5 man/systemd-bootchart.1
@@ -217,7 +218,8 @@ TESTS = \
 	tests/tables \
 	tests/reused-pid \
 	tests/no-process \
-	tests/pss-graph
+	tests/pss-graph \
+	tests/chart-start
 
 substitutions = \
 	'|rootlibexecdir=$(rootlibexecdir)|'
