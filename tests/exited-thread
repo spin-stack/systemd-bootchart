@@ -1,14 +1,15 @@
 #! /bin/sh
-# A process's CPU sums its main thread's schedstat and each of its threads'. A thread that exits
-# takes its counters with it, and the 5 ms it ran while the chart ran stay the process's: in its
-# label and in the JSON (#21). So do they when a new thread takes the exited one's TID before the
-# next sample and has run 1 ms by then. A task directory that cannot be read or stat'd says
-# nothing of which threads went, and a thread's schedstat that reads nothing says nothing of what
-# it ran: the 5 ms are counted once, and the 6 ms a thread has run when it reads again replace them.
+# A process's CPU and wait sum its main thread's schedstat and each of its threads'. A thread that
+# exits takes its counters with it, and the 5 ms it ran and 3 ms it waited while the chart ran stay
+# the process's: in its label and in the JSON (#21). So do they when a new thread takes the exited
+# one's TID before the next sample, whether it has run less by then or only waited less. A task
+# directory that cannot be read, stat'd or found says nothing of which threads went, and a
+# thread's schedstat that reads nothing says nothing of what it ran: the 5 ms are counted once, and
+# the 6 ms a thread has run when it reads again replace them.
 set -e
 . "${0%/*}/chart.sh"
 mkdir -p "$d/aside"
-for p in 1 3 5 7 9 11; do
+for p in 1 3 5 7 9 11 13 15; do
         mkdir -p "$proc/$p/task/$p" "$proc/$p/task/$((p + 1))"
 done
 
@@ -46,10 +47,12 @@ process 5 unlisted
 process 7 unread
 process 9 reread
 process 11 unstatable
+process 13 rewaiter
+process 15 moved
 
 chart -r -f 100
-for p in 1 3 5 7 9 11; do
-        rewrite $p/task/$((p + 1))/schedstat "5000000 0 1\n"
+for p in 1 3 5 7 9 11 13 15; do
+        rewrite $p/task/$((p + 1))/schedstat "5000000 3000000 1\n"
 done
 sample
 # a task directory the sampler cannot open, as root too: a file with four links passes for a
@@ -60,29 +63,35 @@ swap "$d/aside/task5" "$proc/5/task"
 # and one it cannot even stat: a link to itself
 ln -s task "$d/aside/task11"
 swap "$d/aside/task11" "$proc/11/task"
+# and one that is not there
+mv "$proc/15/task" "$d/aside/task15"
 rm -r "$proc/1/task/2"
-rewrite 3/task/4/schedstat "1000000 0 1\n"
+rewrite 3/task/4/schedstat "1000000 4000000 1\n"
+rewrite 13/task/14/schedstat "6000000 1000000 1\n"
 : > "$proc/7/task/8/schedstat"
 : > "$proc/9/task/10/schedstat"
 sample
 swap "$d/aside/task5" "$proc/5/task"
 swap "$d/aside/task11" "$proc/11/task"
-rewrite 9/task/10/schedstat "6000000 0 1\n"
+mv "$d/aside/task15" "$proc/15/task"
+rewrite 9/task/10/schedstat "6000000 3000000 1\n"
 end_chart
 
 svg=$(echo "$d"/out/*.svg)
 json=$(echo "$d"/out/*.json)
 fail=0
-expect() { # pid name label cpu_ns
+expect() { # pid name label cpu_ns wait_ns
         grep -qF "<![CDATA[$2]]> [$1]<tspan class=\"run\">$3</tspan>" "$svg" ||
                 { echo "not ok - $2's label: $(grep -F "[$1]<tspan" "$svg")"; fail=1; }
-        grep -q "\"pid\": $1,.*\"cpu_ns\": $4," "$json" ||
-                { echo "not ok - $2's json: $(grep -o "\"pid\": $1,.*\"cpu_ns\": [-0-9]*" "$json")"; fail=1; }
+        grep -q "\"pid\": $1,.*\"cpu_ns\": $4, \"wait_ns\": $5," "$json" ||
+                { echo "not ok - $2's json: $(grep -o "\"pid\": $1,.*\"wait_ns\": [-0-9]*" "$json")"; fail=1; }
 }
-expect 1 worker 5.0ms 5000000
-expect 3 reuser 6.0ms 6000000
-expect 5 unlisted 5.0ms 5000000
-expect 7 unread 5.0ms 5000000
-expect 9 reread 6.0ms 6000000
-expect 11 unstatable 5.0ms 5000000
+expect 1 worker "5.0ms, 3.0ms waiting" 5000000 3000000
+expect 3 reuser "6.0ms, 7.0ms waiting" 6000000 7000000
+expect 5 unlisted "5.0ms, 3.0ms waiting" 5000000 3000000
+expect 7 unread "5.0ms, 3.0ms waiting" 5000000 3000000
+expect 9 reread "6.0ms, 3.0ms waiting" 6000000 3000000
+expect 11 unstatable "5.0ms, 3.0ms waiting" 5000000 3000000
+expect 13 rewaiter "11.0ms, 4.0ms waiting" 11000000 4000000
+expect 15 moved "5.0ms, 3.0ms waiting" 5000000 3000000
 exit $fail

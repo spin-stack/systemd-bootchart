@@ -107,6 +107,7 @@ struct ps_struct {
         int schedstat;
         int comm;
         int io;
+        bool no_io;
         int cgroup_fd;
         struct ps_thread *threads;
         size_t n_threads, n_threads_allocated;
