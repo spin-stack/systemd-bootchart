@@ -71,9 +71,10 @@
     <para>A line or a value that cannot be parsed is ignored with a
     warning, and the lines and files after it are still read. A line
     longer than <constant>LINE_MAX</constant> (2048 bytes with glibc)
-    is such a line, ignored whole. Files
-    in the <filename>bootchart.conf.d</filename> directories whose
-    names begin with a dot are not read.</para>
+    is such a line, ignored whole. A file that cannot be opened or read
+    is skipped with an error that names it, and the files after it are
+    still read. Files in the <filename>bootchart.conf.d</filename>
+    directories whose names begin with a dot are not read.</para>
   </refsect1>
 
   <xi:include href="standard-conf.xml" xpointer="main-conf" />
