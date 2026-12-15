@@ -100,13 +100,14 @@ static int pid_cmdline_strscpy(int procfd, char *buffer, size_t buf_len, int pid
 }
 
 /* Descriptors kept from one sample to the next. A process's own schedstat, and its smaps with -p,
- * are needed: the sampler keeps them while they leave 128 below the limit, and reads and closes
- * the ones opened beyond, so that a limit below one per process still lets every process be
- * read. Its comm, io, cgroup and its threads' schedstat are a cache that makes a sample cheaper,
- * and may never cost a needed open: it grows only while it leaves room below the limit for the
- * needed ones and 128 more, and a needed open that finds no descriptor closes the whole cache and
- * halves how large it may grow. */
-static unsigned n_needed, n_cached, max_cached, fd_limit;
+ * are needed: the sampler keeps them as it always has, and a kept schedstat that fails with ESRCH
+ * says its pid is another process's now. Only once an open finds the limit reached with nothing
+ * cached does the sampler keep one fewer, from then on, and read and close the ones beyond, so
+ * that a limit below one per process still lets every process be read. Its comm, io, cgroup and
+ * its threads' schedstat are a cache that makes a sample cheaper, and may never cost a needed
+ * open: it grows only while it leaves room below the limit for the needed ones and 128 more, and
+ * an open that finds no descriptor closes the whole cache and halves how large it may grow. */
+static unsigned n_needed, max_needed = UINT_MAX, n_cached, max_cached, fd_limit;
 static struct ps_struct *kept_ps_first;
 
 static void kept_init(struct ps_struct *ps_first) {
@@ -121,12 +122,12 @@ static void kept_init(struct ps_struct *ps_first) {
         max_cached = fd_limit;
 }
 
-static bool leaves_room(unsigned kept) {
-        return kept + 128 < fd_limit;
+static bool needed_has_room(void) {
+        return n_needed < max_needed;
 }
 
 static bool cache_has_room(void) {
-        return n_cached < max_cached && leaves_room(n_needed + n_cached);
+        return n_cached < max_cached && n_needed + n_cached + 128 < fd_limit;
 }
 
 static int cached_close(int fd) {
@@ -145,6 +146,14 @@ static int needed_close(int fd) {
         return -1;
 }
 
+static FILE *needed_fclose(FILE *f) {
+        if (f) {
+                fclose(f);
+                n_needed--;
+        }
+        return NULL;
+}
+
 static void cache_close_all(void) {
         struct ps_struct *ps;
         size_t i;
@@ -158,16 +167,37 @@ static void cache_close_all(void) {
         }
 }
 
-/* openat, and when the sampler is out of descriptors, again once the cache has let go of its own */
-static int open_needed(int dirfd, const char *path, int flags) {
-        int fd = openat(dirfd, path, flags|O_CLOEXEC);
+/* the needed files past max_needed, the last ones kept, are closed: their processes are read and
+ * closed from now on */
+static void needed_close_beyond(void) {
+        struct ps_struct *ps;
+        unsigned n = 0;
 
-        if (fd < 0 && (errno == EMFILE || errno == ENFILE) && n_cached > 0) {
-                max_cached = n_cached / 2;
-                cache_close_all();
-                fd = openat(dirfd, path, flags|O_CLOEXEC);
+        for (ps = kept_ps_first->next_ps; ps; ps = ps->next_ps) {
+                if (ps->schedstat >= 0 && ++n > max_needed)
+                        ps->schedstat = needed_close(ps->schedstat);
+                if (ps->smaps && ++n > max_needed)
+                        ps->smaps = needed_fclose(ps->smaps);
         }
-        return fd;
+}
+
+/* openat, and when the sampler is out of descriptors, again once the cache has let go of its own,
+ * or, with nothing cached, once one needed file fewer is kept */
+static int open_needed(int dirfd, const char *path, int flags) {
+        for (;;) {
+                int fd = openat(dirfd, path, flags|O_CLOEXEC);
+
+                if (fd >= 0 || (errno != EMFILE && errno != ENFILE))
+                        return fd;
+                if (n_cached > 0) {
+                        max_cached = n_cached / 2;
+                        cache_close_all();
+                } else if (n_needed > 0) {
+                        max_needed = n_needed - 1;
+                        needed_close_beyond();
+                } else
+                        return fd;
+        }
 }
 
 /* Reads PATH under DIRFD into BUF, NUL-terminated, and returns its length. The file is opened once
@@ -359,10 +389,7 @@ void ps_close_files(struct ps_struct *ps) {
                 cached_close(ps->threads[i].schedstat);
         ps->threads = mfree(ps->threads);
         ps->n_threads = ps->n_threads_allocated = 0;
-        if (ps->smaps) {
-                ps->smaps = safe_fclose(ps->smaps);
-                n_needed--;
-        }
+        ps->smaps = needed_fclose(ps->smaps);
 }
 
 /* Reads the schedstat of the process's thread TID, opened once and kept, into its record. A read
@@ -803,7 +830,7 @@ schedstat_next:
                         schedstat = open_needed(procfd, filename, O_RDONLY);
                         if (schedstat < 0)
                                 continue;
-                        if (leaves_room(n_needed)) {
+                        if (needed_has_room()) {
                                 ps->schedstat = schedstat;
                                 n_needed++;
                         } else
@@ -918,7 +945,7 @@ schedstat_next:
                                 continue;
                         }
                         setvbuf(smaps, smaps_buf, _IOFBF, sizeof(smaps_buf));
-                        if (leaves_room(n_needed)) {
+                        if (needed_has_room()) {
                                 ps->smaps = smaps;
                                 n_needed++;
                         } else

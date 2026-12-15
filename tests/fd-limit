@@ -4,12 +4,12 @@
 # the cache leaves room for. Here 250 processes of 3 threads each run under a limit of 400
 # descriptors, which main's one per process fits and a cache of every file does not. Each is
 # charted once, under its name and its parent, which is not init, and as having run nothing while
-# the chart did: the threads whose files the cache lets go of have not exited. Under a limit of
-# 128, below one per process for its schedstat and another for its Pss, which the sampler keeps
-# open, every process is still charted once (#36), with its Pss: the files the limit leaves no
-# room to keep are read and closed. The cache takes only the room the needed files leave, so under
-# both limits one open at most finds the limit reached: in the first sample, which opens the
-# needed files after the cache has taken the room it saw.
+# the chart did: the threads whose files the cache lets go of have not exited. Under limits of
+# 300 and 128, below one per process for its schedstat and another for its Pss, which the sampler
+# keeps open, every process is still charted once (#36), with its Pss: the sampler keeps those
+# files until an open finds the limit reached, and from then on keeps one fewer for each such open
+# and reads and closes the ones beyond. So under each limit the opens that find it reached are a
+# few, not one a sample as when every sample opens what it cannot keep.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -58,10 +58,10 @@ chart() { # limit [option]
         echo "$d"/out$1/*.json
 }
 
-python3 - "$(chart 400)" "$(chart 128 -p)" <<'PY'
+python3 - "$(chart 400)" "$(chart 300 -p)" "$(chart 128 -p)" <<'PY'
 import collections, json, re, sys
 bad = []
-for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100)):
+for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 100)):
     ps = json.load(open(path))["processes"]
     seen = collections.Counter(p["pid"] for p in ps)
     drawn = collections.Counter(int(p) for p in re.findall(r"\]\]> \[(\d+)\]<tspan", open(path[:-4] + "svg").read()))
@@ -78,5 +78,8 @@ for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100)):
         print("# %d of 250 processes wrong under %s" % (len(bad), path))
         sys.exit(1)
 PY
-n=$(cat "$d"/trace* 2>/dev/null | grep -c EMFILE) || :
-[ "$n" -le 1 ] || { echo "not ok - $n opens found the limit reached"; exit 1; }
+for t in "$d"/trace*; do
+        [ -e "$t" ] || continue
+        n=$(grep -c EMFILE "$t") || :
+        [ "$n" -lt 25 ] || { echo "not ok - $n opens found the limit reached in 25 samples under ${t#$d/trace}"; exit 1; }
+done
