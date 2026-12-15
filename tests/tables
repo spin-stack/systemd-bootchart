@@ -2,7 +2,9 @@
 # The four tables beside the header answer who used the most CPU, by process and by unit, who
 # read and wrote the most, and who held the most memory. Each lists up to ten, the largest first,
 # of what used what it ranks while the chart ran: a process or a unit that used none is not one
-# of them, and of two that used as much the one drawn first is listed first (#37).
+# of them, and of two that used as much the one drawn first is listed first (#37). A unit's
+# processes are those whose amounts its row sums: those of it that ran, waited for a CPU, read or
+# wrote while the chart ran.
 set -e
 . "${0%/*}/chart.sh"
 
@@ -24,29 +26,55 @@ process() { # pid comm unit runtime-ns read-bytes write-bytes pss-kb [waittime-n
 put vmstat "pgpgin 0\npgpgout 0\n"
 put schedstat "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n"
 process 1 systemd init.scope 0 0 0 0
-# eleven that start idle, in the unit each ends in, and one that stays so
-for i in $(seq 1 11); do
+# thirteen that start idle, in the unit each ends in, and one that stays so
+for i in $(seq 1 13); do
         unit=u$i.service
-        [ $i -gt 9 ] && unit=u9.service
+        [ $i -gt 9 ] && [ $i -lt 12 ] && unit=u9.service
         process $((100 + i)) p$i $unit 0 0 0 0
 done
 process 200 idle idle.service 0 0 0 0
+# and a helper of u9.service's that ran, waited and did io before the chart and does nothing in it, and one of u8.service's that runs 1 ns
+process 201 helper u9.service 10000000 6000000 7000000 0 5000000
+process 202 tiny u8.service 0 0 0 0
+# and one of u7.service's that waits 1 ms for a CPU and never gets one
+process 203 queued u7.service 0 0 0 0
+# and one of u2.service's that waits 1 ns and never runs, and three of u6, u5 and u3.service's
+# already 10 ms in that drop to 2 ms, as when a thread other than the leader execs, then run to
+# 3 ms: what they ran counts as nothing, but what they read or wrote then counts (#81)
+process 204 waits1 u2.service 0 0 0 0
+process 205 execd u6.service 10000000 0 0 0
+process 206 reads1 u5.service 10000000 0 0 0
+process 207 writes1 u3.service 10000000 0 0 0
 
 chart -r -c -p -f 100
+for p in "205 execd u6" "206 reads1 u5" "207 writes1 u3"; do
+        set -- $p
+        process $1 $2 $3.service 2000000 0 0 0
+done
+sample
 # p1..p10 run i ms and read 12-i MB, and p11 runs 11 ms and reads 3.5 MB: tenth for disk I/O,
 # after nine that read more. p2 runs as long as p3, p10 writes 20 MB, and p4, p9 and p10 wait
-# 2, 1 and 0.5 ms for a CPU. p9, p10 and p11 are all in u9.service, so nine units ran. The odd ones hold ((7i mod 11) + 1) MB, the even ones
-# nothing.
-for i in $(seq 1 11); do
-        cpu=$((i * 1000000)) read=$(((12 - i) * 1000000)) written=0 pss=0 unit=u$i.service wait=0
+# 2, 1 and 0.5 ms for a CPU. p9, p10 and p11 are all in u9.service, and p12 and p13 run 0.5 and
+# 0.25 ms in units of their own, so eleven units ran. All but p2 and p4 hold ((5i mod 17) + 1) MB.
+for i in $(seq 1 13); do
+        cpu=$((i * 1000000)) read=$(((12 - i) * 1000000)) written=0 unit=u$i.service wait=0
+        pss=$(((5 * i % 17 + 1) * 1000))
         [ $i -eq 2 ] && cpu=3000000
         [ $i -eq 10 ] && written=20000000
         [ $i -eq 11 ] && read=3500000
+        [ $i -eq 12 ] && cpu=500000 read=0
+        [ $i -eq 13 ] && cpu=250000 read=0
         case $i in 4) wait=2000000 ;; 9) wait=1000000 ;; 10) wait=500000 ;; esac
-        [ $i -gt 9 ] && unit=u9.service
-        [ $((i % 2)) -eq 1 ] && pss=$(((7 * i % 11 + 1) * 1000))
+        case $i in 2|4) pss=0 ;; esac
+        [ $i -gt 9 ] && [ $i -lt 12 ] && unit=u9.service
         process $((100 + i)) p$i $unit $cpu $read $written $pss $wait
 done
+process 202 tiny u8.service 1 0 0 0
+process 203 queued u7.service 0 0 0 0 1000000
+process 204 waits1 u2.service 0 0 0 0 1
+process 205 execd u6.service 3000000 3000000 0 0
+process 206 reads1 u5.service 3000000 1 0 0
+process 207 writes1 u3.service 3000000 0 1 0
 end_chart
 
 python3 - "$d"/out/*.svg <<'PY'
@@ -57,9 +85,12 @@ def table(heading):
     if not group:
         return None
     rows = re.findall(r'<text class="t3" x="20" y="([0-9]+)">(.*)</text>', group.group(1))
-    ys = [0] + [int(y) for y, _ in rows]
-    if any(b - a < 12 for a, b in zip(ys, ys[1:])):
-        return ["rows at y=%s, closer than a 10px line" % ys[1:]]
+    # each row of 10px text below the line above it, the heading's at y=0 included, evenly, and
+    # above the first graph's 12px title at y=385, 185px below the tables
+    ys = [int(y) for y, _ in rows]
+    gaps = {b - a for a, b in zip([0] + ys, ys)}
+    if ys and (min(gaps) < 10 or len(gaps - {ys[0]}) > 1 or ys[-1] > 185 - 12):
+        return ["rows at y=%s" % ys]
     return [re.sub(r'<!\[CDATA\[(.*?)\]\]>', r'\1', row) for _, row in rows]
 expected = {
     "Top CPU consumers": ["11.0ms - p11 [111]", "10.0ms, 0.5ms waiting - p10 [110]",
@@ -67,17 +98,20 @@ expected = {
                          ["%d.0ms - p%d [%d]" % (i, i, 100 + i) for i in (8, 7, 6, 5)] +
                          ["4.0ms, 2.0ms waiting - p4 [104]", "3.0ms - p2 [102]", "3.0ms - p3 [103]"],
     "Top CPU consumers by unit": ["30.0ms, 1.5ms waiting, 8.5MB read, 20.0MB written - u9.service (3 processes)"] +
-                                 ["%d.0ms, %d.0MB read - u%d.service (1 process)" % (i, 12 - i, i)
-                                  for i in (8, 7, 6, 5)] +
-                                 ["4.0ms, 2.0ms waiting, 8.0MB read - u4.service (1 process)",
-                                  "3.0ms, 10.0MB read - u2.service (1 process)",
-                                  "3.0ms, 9.0MB read - u3.service (1 process)",
-                                  "1.0ms, 11.0MB read - u1.service (1 process)"],
+                                 ["8.0ms, 4.0MB read - u8.service (2 processes)"] +
+                                 ["7.0ms, 1.0ms waiting, 5.0MB read - u7.service (2 processes)"] +
+                                 ["6.0ms, 9.0MB read - u6.service (2 processes)",
+                                  "5.0ms, 7.0MB read - u5.service (2 processes)",
+                                  "4.0ms, 2.0ms waiting, 8.0MB read - u4.service (1 process)",
+                                  "3.0ms, 10.0MB read - u2.service (2 processes)",
+                                  "3.0ms, 9.0MB read, 0.0MB written - u3.service (2 processes)",
+                                  "1.0ms, 11.0MB read - u1.service (1 process)",
+                                  "0.5ms - u12.service (1 process)"],
     "Top disk I/O": ["2.0MB read, 20.0MB written - p10 [110]"] +
                     ["%d.0MB read - p%d [%d]" % (12 - i, i, 100 + i) for i in range(1, 9)] +
                     ["3.5MB read - p11 [111]"],
-    "Top PSS consumers": ["%dK - p%d [%d]" % ((7 * i % 11 + 1) * 1000, i, 100 + i)
-                          for i in (3, 9, 1, 7, 5, 11)],
+    "Top PSS consumers": ["%dK - p%d [%d]" % ((5 * i % 17 + 1) * 1000, i, 100 + i)
+                          for i in (10, 3, 13, 6, 9, 12, 5, 8, 1, 11)],
 }
 fail = False
 for heading, rows in expected.items():

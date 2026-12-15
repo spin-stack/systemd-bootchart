@@ -40,9 +40,9 @@ process 64 1 'tab\there' /init.scope 1000000 0
 put 62/smaps_rollup "Pss: 3000 kB\n"
 
 chart -r -c -p -f 100
-# what the process does while the chart runs: 1 ms of CPU, 0.25 ms waiting, 4 KB read, 1 KB written
+# what the process does while the chart runs: 1.5 ms of CPU, 0.25 ms waiting, 4 KB read, 1 KB written
 put 62/io "read_bytes: 8192\nwrite_bytes: 1024\n"
-put 62/schedstat "2000000 500000 2\n"
+put 62/schedstat "2500000 500000 2\n"
 end_chart
 
 python3 - "$d"/out/*.json "$d"/out/*.svg <<'PY'
@@ -75,7 +75,7 @@ check(len(ps) == svg_says(r"([0-9]+) processes,"), "a process for each the heade
 for pid, fields in {
         62: {"ppid": 1, "name": 'say "hi"\\', "cgroup": "/system.slice/systemd-journald.service",
              "unit": "systemd-journald.service", "first_seen": times[0], "last_seen": times[-1],
-             "cpu_ns": 1000000, "wait_ns": 250000, "read_bytes": 4096, "write_bytes": 1024, "pss_max_kb": 3000},
+             "cpu_ns": 1500000, "wait_ns": 250000, "read_bytes": 4096, "write_bytes": 1024, "pss_max_kb": 3000},
         64: {"name": "tab\there", "unit": "init.scope", "cpu_ns": 0, "pss_max_kb": 0},
         2: {"cgroup": "/", "unit": "/"},
         63: {"unit": "systemd-user-sessions.service"}}.items():
