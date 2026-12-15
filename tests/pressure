@@ -4,10 +4,8 @@
 # schedstat run_delay, its threads' included. It draws no graph of the CPUs' summed run delay,
 # which counts two tasks waiting at once twice and on one CPU sat at its ceiling through a boot.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc/pressure" "$d/out"
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/pressure"
 
 put() {
         printf "$2" > "$proc/$1"
@@ -36,9 +34,7 @@ process 74 1 systemd-udevd 0 0
 mkdir -p "$proc/74/task/75"
 put 74/task/75/schedstat "0 0 1\n"
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
-sampler=$!
-sleep 0.15
+chart -r -f 100
 # a second of CPU stall in one 10 ms interval fills it; IO stalls some and full
 pressure cpu 1001000 0
 pressure io 1201000 1100500
@@ -46,7 +42,7 @@ pressure io 1201000 1100500
 put 74/schedstat "2000000 2000000 2\n"
 put 74/task/75/schedstat "7000000 1000000 2\n"
 put 1/schedstat "6000000 0 2\n"
-wait $sampler
+end_chart
 
 svg=$(echo "$d"/out/*.svg)
 fail=0

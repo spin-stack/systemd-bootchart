@@ -7,12 +7,9 @@
 # (systemd-bootchart#44). No process here has /proc/PID/sched, which upstream named processes
 # from, and none goes nameless or into the tables as "[0]" (systemd-bootchart#34).
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc" "$d/out"
+. "${0%/*}/chart.sh"
 
-# In place, as /proc changes: the sampler keeps a process's schedstat open and reads it again.
+# in place, as /proc changes: the sampler keeps a process's schedstat open and reads it again
 put() {
         printf "$2" > "$proc/$1"
 }
@@ -37,18 +34,11 @@ process 72 1 "Web (Content" "0::/user.slice/user-0.slice/session-1.scope\n" 2000
 process 74 1 "(systemctl)" "0::/init.scope\n" 2000000
 process 75 1 e2scrub "0::/system.slice/e2scrub_reap.service\n" 2000000
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 100 -n 50 &
-sampler=$!
-sleep 0.1
+chart -r -c -f 100
 # an executor that starts while the chart runs and exits still named after its descriptor
-# whole, as a process appears: a sample between its files would name it before its exe link exists
-real=$proc
-proc=$d/staging
 process 73 1 9 "0::/system.slice/systemd-user-sessions.service\n" 1000000
 ln -s /usr/lib/systemd/systemd-executor "$proc/73/exe"
-mv "$proc/73" "$real/73"
-proc=$real
-sleep 0.1
+sample
 put 62/comm "systemd-journal\n"
 put 62/cgroup "0::/system.slice/systemd-journald.service\n"
 put 62/schedstat "3000000 0 2\n"
@@ -60,7 +50,7 @@ put 72/schedstat "3000000 0 2\n"
 put 74/schedstat "3000000 0 2\n"
 put 75/schedstat "3000000 0 2\n"
 rm -r "$proc/73"
-wait $sampler
+end_chart
 
 svg=$(echo "$d"/out/*.svg)
 fail=0

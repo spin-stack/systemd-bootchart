@@ -7,10 +7,8 @@
 # its text finds it, does not make the process a new one, born in the chart with all it ran. Nor
 # does a schedstat the sampler could not open when it first saw the process.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc/1/task" "$d/out"
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/1/task"
 
 put() {
         printf "$2" > "$proc/$1"
@@ -38,20 +36,17 @@ put 3/stat "3 (loader) S 1 0 0\n"
 put 3/cgroup "0::/\n"
 put 3/io "read_bytes: 0\nwrite_bytes: 0\n"
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 30 &
-sampler=$!
-sleep 0.15
-# io before schedstat: the sampler reads io in the sample that sees the process ran
+chart -r -f 100
 put 1/io "read_bytes: 53000000\nwrite_bytes: 0\n"
-printf "5000000 0 1\n" > "$d/schedstat"
-mv "$d/schedstat" "$proc/3/schedstat"
+put 3/schedstat "5000000 0 1\n"
 : > "$proc/1/schedstat"
-sleep 0.05
+sample
+sample
 put 1/schedstat "86000000 42000000 11\n"
 rm -r "$proc/2/task/3"
-sleep 0.05
-printf "7000000 0 2\n" 1<> "$proc/3/schedstat"
-wait $sampler
+sample
+put 3/schedstat "7000000 0 2\n"
+end_chart
 
 svg=$(echo "$d"/out/*.svg)
 json=$(echo "$d"/out/*.json)

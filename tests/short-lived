@@ -6,10 +6,7 @@
 # A process's bar is labelled "name [pid]<tspan", which the summary tables are not. The graph's
 # title says what its colours are and that a dashed line joins a process to its parent.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc" "$d/out"
+. "${0%/*}/chart.sh"
 
 put() {
         printf "$2" > "$proc/$1"
@@ -30,17 +27,15 @@ process 1 0 systemd 5000000
 process 2 0 kthreadd 100000
 process 20 2 kworker-idle 700000
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -f 50 -n 25 &
-sampler=$!
-sleep 0.1
+chart -r -c -f 50
 put 1/schedstat "6000000 0 2\n"
-# a generator: 0.3 ms of CPU, gone within two samples
+# a generator: 0.3 ms of CPU, gone after one sample
 process 80 1 generator 300000
 process 81 1 systemd-backlight 400000 \
         "/system.slice/system-systemd\\\\x2dbacklight.slice/systemd-backlight@backlight:intel_backlight.service"
-sleep 0.03
+sample
 rm -rf "$proc/80" "$proc/81"
-wait $sampler
+end_chart
 
 svg=$(echo "$d"/out/*.svg)
 fail=0
