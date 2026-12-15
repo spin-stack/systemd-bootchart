@@ -28,11 +28,11 @@ t ./systemd-bootchart -o "$d" -n 10 -r
 t ./systemd-bootchart -o "$d" -n 10 -r -p
 t ./systemd-bootchart -o "$d" -F -f 10 -n 10 -p -e --per-cpu -r
 
-# SIGHUP ends a chart early, and the sample it interrupted is the chart's last: no process was
-# last seen after it, and nothing it allocated leaks
+# SIGHUP ends a 20 s chart within 10 s, and the sample it interrupted is the chart's last: no
+# process was last seen after it, and nothing it allocated leaks
 hup() {
         mkdir "$d/hup"
-        ./systemd-bootchart -o "$d/hup" -r -f 50 -n 1000 &
+        timeout --foreground 10 ./systemd-bootchart -o "$d/hup" -r -f 50 -n 1000 &
         sleep 0.5
         kill -HUP $!
         wait $! || return 1

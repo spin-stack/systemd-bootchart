@@ -49,8 +49,10 @@ process 7 unread
 process 9 reread
 process 11 unstatable
 
-# the chart ends when told to, after the last write: a slow runner's writes outlast 40 samples
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
+# the chart ends when told to, after the last write: a slow runner's writes outlast 40 samples.
+# --foreground: timeout passes the HUP on alone. Without it a SIGCONT follows, and one that lands
+# while ASan's leak check attaches to the exiting sampler hangs it until the 30 s run out (#61).
+timeout --foreground 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
 sampler=$!
 sleep 0.1
 for p in 1 3 5 7 9 11; do
