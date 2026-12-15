@@ -4,9 +4,10 @@
 # sample that first saw it. Over each interval a blue bar rises from the row's bottom and a yellow
 # one hangs from its top, as tall as the share of that interval, as measured, it ran or waited,
 # never taller than the row, so they add up to the CPU and wait in its label. An interval in which
-# it ran and waited less than a tenth of the time gets no bars. An orange strip along the row's
-# bottom marks the intervals in which it read or wrote. A short bar has its label just after it, a
-# dashed line joins its row to its parent's bar, and the header counts what was not drawn.
+# it ran less than a tenth of the time and waited less than a tenth gets no bars, even if the two
+# add up to more. An orange strip along the row's bottom marks the intervals in which it read or
+# wrote. A short bar has its label just after it, a dashed line joins its row to its parent's bar,
+# and the header counts what was not drawn.
 set -e
 . "${0%/*}/chart.sh"
 
@@ -49,17 +50,17 @@ process 70 1 before 145000000 70000000 51000000 0
 process 90 1 busy 1600000000 1000000000 0 0
 step
 # born, reader and waiter start while the chart runs. Their first interval is the nominal 100 ms.
-# born runs 15 ms of it and writes 2 MB; waiter runs 2 ms and waits 15 ms; reader runs 7 ms and
-# reads 1 MB, less than a tenth: an io strip, no bars
-process 80 1 born 15000000 0 0 2000000
-process 85 1 reader 7000000 0 1000000 0
-process 95 1 waiter 2000000 15000000 0 0
+# born runs 11 ms of it and writes 2 MB; waiter runs 2 ms and waits 11 ms, just over a tenth;
+# reader runs 9 ms, waits 5 ms and reads 1 MB, each just under a tenth: an io strip, no bars
+process 80 1 born 11000000 0 0 2000000
+process 85 1 reader 9000000 5000000 1000000 0
+process 95 1 waiter 2000000 11000000 0 0
 step
 # the interval before the next sample lasts as long as this one is held, five nominal ones: before
-# runs 100 ms and reads 1 MB in it, a fifth of it as measured
+# runs 100 ms, waits 100 ms and reads 1 MB in it, each a fifth of it as measured
 sleep 0.5
 step
-process 70 1 before 245000000 70000000 52000000 0
+process 70 1 before 245000000 170000000 52000000 0
 step
 # systemd runs 60 ms in the chart's last interval: a HUP while a sample waits ends the chart with it
 process 1 0 systemd 121000000 0 0 0
