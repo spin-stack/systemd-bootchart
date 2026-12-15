@@ -188,8 +188,9 @@ static int config_parse(const char *unit,
                         const void *table,
                         void *userdata) {
 
-        _cleanup_free_ char *section = NULL, *continuation = NULL;
+        _cleanup_free_ char *section = NULL, *continuation = NULL, *l = NULL;
         _cleanup_fclose_ FILE *f = NULL;
+        size_t size = 0;
         unsigned line = 0, section_line = 0;
         int r;
 
@@ -206,10 +207,10 @@ static int config_parse(const char *unit,
         fd_warn_permissions(filename, fileno(f));
 
         while (!feof(f)) {
-                char l[LINE_MAX], *p, *c = NULL, *e;
+                char *p, *c = NULL, *e;
                 bool escaped = false;
 
-                if (!fgets(l, sizeof(l), f)) {
+                if (getline(&l, &size, f) < 0) {
                         if (feof(f))
                                 break;
 
@@ -218,6 +219,12 @@ static int config_parse(const char *unit,
                 }
 
                 truncate_nl(l);
+                if (strlen(l) > LINE_MAX) {
+                        continuation = mfree(continuation);
+                        log_syntax(unit, LOG_WARNING, filename, ++line, 0,
+                                   "Line longer than %d bytes, ignoring.", LINE_MAX);
+                        continue;
+                }
 
                 if (continuation) {
                         c = strappend(continuation, l);
