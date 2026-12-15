@@ -35,8 +35,9 @@ mkdir -p "$proc/74/task/75"
 put 74/task/75/schedstat "0 0 1\n"
 
 chart -r -f 100
-# a second of CPU stall in one 10 ms interval fills it; IO stalls some and full
-pressure cpu 1001000 0
+# 1000 s of CPU stall in one interval fills it, however long the test makes that interval; IO
+# stalls some and full
+pressure cpu 1000001000 0
 pressure io 1201000 1100500
 # udevd runs 2 ms and waits 2 ms, and its second thread runs 7 ms and waits 1 ms
 put 74/schedstat "2000000 2000000 2\n"
@@ -54,7 +55,7 @@ graph() { # the rects of one pressure graph
 }
 expect '<![CDATA[systemd-udevd]]> [74]<tspan class="run">9.0ms, 3.0ms waiting</tspan>'
 graph CPU | grep -q 'class="psome".*height="100.000"' ||
-        { echo "not ok - CPU pressure does not fill the interval with a second's stall"; fail=1; }
+        { echo "not ok - CPU pressure does not fill the interval with 1000 s of stall"; fail=1; }
 graph IO | grep -q 'class="pfull"' ||
         { echo "not ok - IO pressure draws no full stall"; fail=1; }
 [ -z "$(graph Memory)" ] ||

@@ -36,6 +36,7 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -71,7 +72,7 @@
 #include "svg.h"
 #include "time-util.h"
 
-static int exiting = 0;
+static volatile sig_atomic_t exiting = 0;
 
 #define DEFAULT_SAMPLES_LEN 500
 #define DEFAULT_HZ 25.0
@@ -360,6 +361,7 @@ int main(int argc, char *argv[]) {
         struct sigaction sig = {
                 .sa_handler = signal_handler,
         };
+        sigset_t hup, waiting;
         bool has_procfs = false;
         bool counting = false;
         struct rusage usage;
@@ -427,7 +429,11 @@ int main(int argc, char *argv[]) {
                 return EXIT_FAILURE;
         }
 
-        /* handle TERM/INT nicely */
+        /* SIGHUP ends the chart. It is held while a sample runs and taken in the wait after it, so
+         * the chart has at least one sample and ends with the one the signal interrupted. */
+        sigemptyset(&hup);
+        sigaddset(&hup, SIGHUP);
+        sigprocmask(SIG_BLOCK, &hup, &waiting);
         sigaction(SIGHUP, &sig, NULL);
 
         interval = (1.0 / arg_hz) * 1000000000.0;
@@ -463,6 +469,7 @@ int main(int argc, char *argv[]) {
                 double sample_stop;
                 double elapsed;
                 double timeleft;
+                struct timespec req;
 
                 sampledata = new0(struct list_sample_data, 1);
                 if (sampledata == NULL) {
@@ -509,22 +516,20 @@ int main(int argc, char *argv[]) {
                  * we'll lose all the missed samples and overrun our total
                  * time
                  */
-                if (timeleft > 0) {
-                        struct timespec req;
-
-                        req.tv_sec = (time_t)(timeleft / 1000000000.0);
-                        req.tv_nsec = (long)(timeleft - (req.tv_sec * 1000000000.0));
-
-                        /* SIGHUP interrupts it and ends the chart with this sample */
-                        res = nanosleep(&req, NULL);
-                        if (res && errno != EINTR) {
-                                log_error_errno(errno, "nanosleep() failed: %m");
-                                return EXIT_FAILURE;
-                        }
-                } else {
+                if (timeleft <= 0) {
                         overrun++;
                         /* calculate how many samples we lost and scrap them */
                         arg_samples_len -= (int)(-timeleft / interval);
+                        timeleft = 0;
+                }
+
+                req.tv_sec = (time_t)(timeleft / 1000000000.0);
+                req.tv_nsec = (long)(timeleft - (req.tv_sec * 1000000000.0));
+
+                res = ppoll(NULL, 0, &req, &waiting);
+                if (res < 0 && errno != EINTR) {
+                        log_error_errno(errno, "ppoll() failed: %m");
+                        return EXIT_FAILURE;
                 }
                 LIST_PREPEND(link, head, sampledata);
         }

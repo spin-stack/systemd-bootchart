@@ -1,0 +1,38 @@
+#! /bin/sh
+# A SIGHUP ends the chart with the sample it arrived before or during, at once (#63). strace sends
+# it as the sampler checks for <proc>/vmstat, after it set up for SIGHUP and before it sampled, or
+# as the first sample reads <proc>. The interval is 10 s: neither waits it out.
+set -e
+if ! command -v strace >/dev/null; then
+        [ -z "$CI" ] || { echo "not ok - CI has no strace to send the HUP"; exit 1; }
+        echo "SKIP: no strace"
+        exit 77
+fi
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc/1/task/1"
+printf 'pgpgin 0\npgpgout 0\n' > "$proc/vmstat"
+printf 'version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n' > "$proc/schedstat"
+printf 'init\n' > "$proc/1/comm"
+printf '1 (init) S 0 0 0\n' > "$proc/1/stat"
+printf '5000000 0 1\n' > "$proc/1/schedstat"
+
+hup_at() { # syscall path
+        mkdir "$d/$1"
+        ASAN_OPTIONS=detect_leaks=0 timeout --foreground 5 strace -qq -o /dev/null -P "$2" \
+                -e trace=$1 -e inject=$1:signal=SIGHUP:when=1 \
+                ./systemd-bootchart --proc "$proc" -o "$d/$1" -r -f 0.1 -n 100 ||
+                { echo "not ok - HUP at $1: exit $?"; return 1; }
+        python3 - "$1" "$d/$1"/*.json <<'PY'
+import json, sys
+chart = json.load(open(sys.argv[2]))
+pids = [p["pid"] for p in chart["processes"]]
+if len(chart["samples"]) != 1 or pids != [1]:
+    sys.exit("not ok - HUP at %s: %d samples, processes %s" % (sys.argv[1], len(chart["samples"]), pids))
+PY
+}
+fail=0
+hup_at access "$proc/vmstat" || fail=1
+hup_at getdents64 "$proc" || fail=1
+exit $fail

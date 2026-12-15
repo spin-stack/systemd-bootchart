@@ -9,10 +9,13 @@
 # sample reads at /proc/schedstat is the text of $d/schedstat when the test lets it go.
 
 # a sampler that never takes the sample a test waits for fails the test, rather than hang it
-[ -n "$CHART_TIMEOUT" ] || CHART_TIMEOUT=60 exec timeout -v 60 sh "$0" "$@"
+# --foreground: on expiry only the test's shell is told, which ends the sampler; a SIGCONT to the
+# whole group could land while ASan's leak check attaches to the exiting sampler and hang it (#61)
+[ -n "$CHART_TIMEOUT" ] || CHART_TIMEOUT=60 exec timeout --foreground -v 60 sh "$0" "$@"
 
 d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
+trap 'kill $sampler 2>/dev/null || :; rm -rf "$d"' EXIT
+trap 'exit 1' TERM
 proc=$d/proc
 mkdir -p "$proc" "$d/out"
 
@@ -32,10 +35,27 @@ chart() {
         [ ! -p "$proc/schedstat" ] || { sample; sample; }
 }
 
-# sample: lets the waiting sample go, if one waits, and waits for the next to reach /proc/schedstat
+# sample: lets the waiting sample go, if one waits, and waits for the next to reach /proc/schedstat,
+# for 10 s at most: a sampler that no longer reads /proc/schedstat in each sample fails every test
+# here, and says so
 sample() {
         [ -z "$held" ] || release fifo
+        samples=$((samples + 1))
+        echo $samples > "$d/waiting"
+        (
+                trap - TERM
+                sleep 10 </dev/null >/dev/null 2>&1
+                # a TERM can come before the trap above clears: it is $d/waiting that says
+                [ "$(cat "$d/waiting" 2>/dev/null)" != $samples ] || {
+                        echo "not ok - no sample opened /proc/schedstat in 10 s: chart.sh needs each to"
+                        kill $$
+                }
+        ) &
+        watch=$!
         exec 3> "$proc/schedstat"
+        rm "$d/waiting"
+        kill $watch
+        wait $watch 2>/dev/null || :
         held=1
 }
 
