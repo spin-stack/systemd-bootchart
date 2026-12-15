@@ -665,19 +665,13 @@ vmstat_next:
 
         m = buf_schedstat;
         while (m) {
-                if (sscanf(m, "%255s %*s %*s %*s %*s %*s %*s %lld %lld", key, &rt, &wt) < 3)
+                if (sscanf(m, "%255s %*s %*s %*s %*s %*s %*s %lld %lld", key, &rt, &wt) < 3 ||
+                    !strstr(key, "cpu") || safe_atoi(key + 3, &c) < 0 || c < 0 || c >= MAXCPUS)
                         goto schedstat_next;
 
-                if (strstr(key, "cpu")) {
-                        r = safe_atoi((const char*)(key+3), &c);
-                        if (r < 0 || c > MAXCPUS -1)
-                                /* Oops, we only have room for MAXCPUS data */
-                                break;
-                        sampledata->runtime[c] = rt;
-                        sampledata->waittime[c] = wt;
-
-                        *cpus = MAX(*cpus, c + 1);
-                }
+                sampledata->runtime[c] = rt;
+                sampledata->waittime[c] = wt;
+                *cpus = MAX(*cpus, c + 1);
 schedstat_next:
                 m = bufgetline(m);
                 if (!m)

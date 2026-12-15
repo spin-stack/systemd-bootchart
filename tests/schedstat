@@ -3,9 +3,9 @@
 # with two numbers (one number, a word longer than any number, only blanks, a number with a suffix)
 # is no reading, for a process as for a thread: it adds no sample, and a process does not take the
 # run or wait time of the process read before it. In /proc/schedstat, a line whose 8th and 9th
-# fields are not numbers is no CPU's reading, and the CPUs after it are still charted. A CPU that
-# goes offline keeps its row. A CPU's amounts are large enough that its bar is drawn however far
-# apart the samples are.
+# fields are not numbers, or whose name is not cpuN with N a CPU the chart has room for, is no CPU's
+# reading, and the CPUs after it are still charted. A CPU that goes offline keeps its row. A CPU's
+# amounts are large enough that its bar is drawn however far apart the samples are.
 set -e
 d=$(mktemp -d)
 trap 'kill $sampler 2>/dev/null || :; rm -rf "$d"' EXIT
@@ -23,7 +23,11 @@ process() { # dir pid name schedstat
 
 printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
 cpus() { # cpu0's run and wait, cpu2's run and wait, any lines after cpu2's
-        printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 $1 $2 0\ncpu1 0 0 0 0 0 0 5000000 abc 0\n"
+        printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 $1 $2 0\n"
+        for name in cpu-1 cpu-100 cpuX cpu512 cpu4096; do
+                printf "$name 0 0 0 0 0 0 7000000000000 8000000000000 0\n"
+        done
+        printf "cpu1 0 0 0 0 0 0 5000000 abc 0\n"
         printf "cpu2 0 0 0 0 0 0 $3 $4 0\n$5$word 0 0 0 0 0 0 0 0 0\n"
 }
 cpus 0 0 0 0 "cpu3 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
