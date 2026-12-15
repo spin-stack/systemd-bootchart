@@ -271,12 +271,14 @@ static int pid_read_stat(int procfd, int pid, int *ppid, unsigned long long *sta
                           " %*s %*s %*s %*s %*s %*s %*s %*s %llu", ppid, start) : 0;
 }
 
-/* The process listed under the record's pid started when the record's did. */
+/* The process listed under the record's pid started when the record's did, or its stat does not
+ * say otherwise. */
 static bool pid_same_start(int procfd, struct ps_struct *ps) {
-        unsigned long long start;
+        unsigned long long start = ps->start;
         int ppid;
 
-        return pid_read_stat(procfd, ps->pid, &ppid, &start) < 2 || start == ps->start;
+        (void) pid_read_stat(procfd, ps->pid, &ppid, &start);
+        return start == ps->start;
 }
 
 /* The process's cgroup: systemd's own "name=systemd" hierarchy's path on a v1 or hybrid

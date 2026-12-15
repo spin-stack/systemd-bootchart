@@ -1,9 +1,10 @@
 #! /bin/sh
-# What a sample costs is mostly opening and closing files under /proc (#16). The sampler opens each
-# process's schedstat, comm, io and cgroup, its smaps_rollup with -p, and each thread's schedstat,
-# once, and reads them again while the process lives. Here 20 processes of 3 threads each run
-# while the chart does: no file under a process's directory is opened twice, and an io that does
-# not exist, as on a kernel without CONFIG_TASK_IO_ACCOUNTING, is looked for once.
+# What a sample costs is mostly opening and closing files under /proc (#16). The sampler reads each
+# process's stat when it first sees it. It opens its schedstat, comm, io and cgroup, its
+# smaps_rollup with -p, and each thread's schedstat, once, and reads them again while the process
+# lives. Here 20 processes of 3 threads each run while the chart does: no file under a process's
+# directory is opened twice, and an io that does not exist, as on a kernel without
+# CONFIG_TASK_IO_ACCOUNTING, is looked for once.
 set -e
 if ! command -v strace >/dev/null; then
         [ -z "$CI" ] || { echo "not ok - CI has no strace to count the opens"; exit 1; }
@@ -64,7 +65,7 @@ ASAN_OPTIONS=detect_leaks=0 strace -f -qq -e trace=openat -o "$d/trace" \
 kill $ticker
 
 for p in $pids; do
-        for f in $p/schedstat $p/smaps_rollup $p/comm $p/io $p/cgroup 1$p/schedstat 2$p/schedstat; do
+        for f in $p/stat $p/schedstat $p/smaps_rollup $p/comm $p/io $p/cgroup 1$p/schedstat 2$p/schedstat; do
                 echo "$f"
         done
 done > "$d/files"
