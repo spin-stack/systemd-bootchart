@@ -5,7 +5,8 @@
 # Each sample reads /proc/vmstat, then opens /proc/schedstat and reads it to its end, and only
 # then reads /proc/pressure and the processes. Here /proc/schedstat is a FIFO, so each sample
 # waits there until the test lets it go. What the test writes while a sample waits, that sample
-# reads whole, and /proc/vmstat the sample after. No sample reads while the test writes.
+# reads whole, and /proc/vmstat the sample after. No sample reads while the test writes. What a
+# sample reads at /proc/schedstat is the text of $d/schedstat when the test lets it go.
 
 # a sampler that never takes the sample a test waits for fails the test, rather than hang it
 [ -n "$CHART_TIMEOUT" ] || CHART_TIMEOUT=60 exec timeout -v 60 sh "$0" "$@"
