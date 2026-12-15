@@ -91,6 +91,8 @@ EXTRA_DIST = \
 	tests/bars \
 	tests/tables \
 	tests/reused-pid \
+	tests/no-process \
+	tests/pss-graph \
 	tests/chart-start \
 	tests/schedstat \
 	tests/graphs \
@@ -222,6 +224,8 @@ TESTS = \
 	tests/bars \
 	tests/tables \
 	tests/reused-pid \
+	tests/no-process \
+	tests/pss-graph \
 	tests/chart-start \
 	tests/schedstat \
 	tests/graphs

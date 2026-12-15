@@ -1,0 +1,38 @@
+#! /bin/sh
+# A chart in which no process could be sampled, as when the sampler outruns the boot or its
+# fixture, still draws its header and system graphs, an empty process graph and empty top lists,
+# and writes JSON with no processes (#60). With -p it also draws an empty memory graph.
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc"
+printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
+printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+
+fail=0
+for opts in "" "-p"; do
+        out=$d/out$opts
+        mkdir -p "$out"
+        timeout 30 ./systemd-bootchart --proc "$proc" -o "$out" -r -f 100 -n 3 $opts >/dev/null 2>"$out.err" ||
+                { cat "$out.err"; echo "not ok - '$opts' exits non-zero"; fail=1; continue; }
+        ! grep -F 'runtime error' "$out.err" || { echo "not ok - '$opts' undefined behavior"; fail=1; }
+        python3 - "$out"/*.svg "$out"/*.json "$opts" <<'PY' || fail=1
+import json, sys, xml.etree.ElementTree as ET
+svg, js, opts = sys.argv[1:]
+text = open(svg).read()
+ET.fromstring(text)
+ok = True
+def check(cond, what):
+    global ok
+    if not cond:
+        print("not ok - '%s' %s" % (opts, what))
+        ok = False
+check('Top CPU consumers:' in text, "no top lists")
+check('<tspan class="run">' not in text, "the SVG charts a process")
+check(('Memory allocation - Pss' in text) == (opts == "-p"), "memory graph drawn iff -p")
+check(json.load(open(js))["processes"] == [], "the JSON lists processes")
+sys.exit(not ok)
+PY
+done
+exit $fail
