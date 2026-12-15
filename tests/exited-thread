@@ -7,10 +7,8 @@
 # thread's schedstat that reads nothing says nothing of what it ran: the 5 ms are counted once, and
 # the 6 ms a thread has run when it reads again replace them.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$d/out" "$d/aside"
+. "${0%/*}/chart.sh"
+mkdir -p "$d/aside"
 for p in 1 3 5 7 9 11 13 15; do
         mkdir -p "$proc/$p/task/$p" "$proc/$p/task/$((p + 1))"
 done
@@ -52,14 +50,11 @@ process 11 unstatable
 process 13 rewaiter
 process 15 moved
 
-# the chart ends when told to, after the last write: a slow runner's writes outlast 40 samples
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
-sampler=$!
-sleep 0.1
+chart -r -f 100
 for p in 1 3 5 7 9 11 13 15; do
         rewrite $p/task/$((p + 1))/schedstat "5000000 3000000 1\n"
 done
-sleep 0.1
+sample
 # a task directory the sampler cannot open, as root too: a file with four links passes for a
 # directory with threads
 touch "$d/aside/task5"
@@ -75,14 +70,12 @@ rewrite 3/task/4/schedstat "1000000 4000000 1\n"
 rewrite 13/task/14/schedstat "6000000 1000000 1\n"
 : > "$proc/7/task/8/schedstat"
 : > "$proc/9/task/10/schedstat"
-sleep 0.05
+sample
 swap "$d/aside/task5" "$proc/5/task"
 swap "$d/aside/task11" "$proc/11/task"
 mv "$d/aside/task15" "$proc/15/task"
 rewrite 9/task/10/schedstat "6000000 3000000 1\n"
-sleep 0.1
-kill -HUP $sampler
-wait $sampler
+end_chart
 
 svg=$(echo "$d"/out/*.svg)
 json=$(echo "$d"/out/*.json)

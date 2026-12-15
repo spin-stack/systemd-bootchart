@@ -4,15 +4,10 @@
 # of what used what it ranks while the chart ran: a process or a unit that used none is not one
 # of them, and of two that used as much the one drawn first is listed first (#37).
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc" "$d/out"
+. "${0%/*}/chart.sh"
 
-# in place, never truncated: a sample that reads while a file is rewritten sees the old text or
-# the new, never an empty file. Every rewrite below is as long as the text it replaces or longer.
 put() {
-        printf "$2" 1<> "$proc/$1"
+        printf "$2" > "$proc/$1"
 }
 
 process() { # pid comm unit runtime-ns read-bytes write-bytes pss-kb [waittime-ns]
@@ -21,7 +16,6 @@ process() { # pid comm unit runtime-ns read-bytes write-bytes pss-kb [waittime-n
         put "$1/stat" "$1 ($2) S 1 0 0\n"
         put "$1/cgroup" "0::/system.slice/$3\n"
         put "$1/cmdline" ""
-        # io before schedstat: the sampler reads io in the sample that sees the process ran
         put "$1/io" "read_bytes: $5\nwrite_bytes: $6\n"
         put "$1/smaps_rollup" "Pss: $7 kB\n"
         put "$1/schedstat" "$4 ${8:-0} 1\n"
@@ -38,9 +32,7 @@ for i in $(seq 1 11); do
 done
 process 200 idle idle.service 0 0 0 0
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -p -f 100 -n 30 &
-sampler=$!
-sleep 0.1
+chart -r -c -p -f 100
 # p1..p10 run i ms and read 12-i MB, and p11 runs 11 ms and reads 3.5 MB: tenth for disk I/O,
 # after nine that read more. p2 runs as long as p3, p10 writes 20 MB, and p4, p9 and p10 wait
 # 2, 1 and 0.5 ms for a CPU. p9, p10 and p11 are all in u9.service, so nine units ran. The odd ones hold ((7i mod 11) + 1) MB, the even ones
@@ -55,7 +47,7 @@ for i in $(seq 1 11); do
         [ $((i % 2)) -eq 1 ] && pss=$(((7 * i % 11 + 1) * 1000))
         process $((100 + i)) p$i $unit $cpu $read $written $pss $wait
 done
-wait $sampler
+end_chart
 
 python3 - "$d"/out/*.svg <<'PY'
 import re, sys

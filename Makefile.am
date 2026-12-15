@@ -91,6 +91,7 @@ EXTRA_DIST = \
 	tests/tables \
 	tests/reused-pid \
 	tests/chart-start \
+	tests/chart.sh \
 	.github/growth
 
 MANPAGES = man/bootchart.conf.5 man/systemd-bootchart.1
