@@ -1,0 +1,151 @@
+#! /bin/sh
+# The graphs above the processes draw what the system did in each interval between two samples,
+# a bar as tall as its share of the graph's full height: the IO graphs, read and write, on one
+# scale, their peak's, which each names; the CPUs' use, overall and each CPU's, of what the
+# interval had to give; the share of the interval in which tasks stalled, per resource; and the
+# entropy pool, of 4096 bits. A share is at most the whole graph. Each graph lies below the one
+# before it, the tables beside the header side by side, and the page holds all of it, with no
+# more than a graph's height of blank page below the last.
+set -e
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/1/task" "$proc/pressure" "$proc/sys/kernel/random"
+
+put() {
+        printf "$2" > "$proc/$1"
+}
+
+cpus() { # cpu0-run-ns cpu1-run-ns
+        printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 $1 0 3\ncpu1 0 0 0 0 0 0 $2 0 3\n"
+}
+
+pressure() { # resource some-total-us
+        put "pressure/$1" "some avg10=0.00 avg60=0.00 avg300=0.00 total=$2\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+}
+
+put vmstat "pgpgin 0\npgpgout 0\n"
+cpus 0 0 > "$proc/schedstat"
+pressure cpu 100
+pressure io 100
+pressure memory 100
+put sys/kernel/random/entropy_avail "512\n"
+put 1/comm "systemd\n"
+put 1/stat "1 (systemd) S 0 0 0\n"
+put 1/cgroup "0::/init.scope\n"
+put cmdline "\n"
+put 1/cmdline ""
+put 1/smaps_rollup "Pss: 2000 kB\n"
+put 1/schedstat "5000000 0 1\n"
+
+chart -r -c -p -e --per-cpu -f 100
+# the second sample: CPU 0 runs 5 ms, tasks wait 2 ms for a CPU, 1024 bits of entropy; and 2 MB
+# read, which the next sample reads in /proc/vmstat
+cpus 5000000 0 > "$d/schedstat"
+pressure cpu 2100
+put sys/kernel/random/entropy_avail "1024\n"
+put vmstat "pgpgin 2048\npgpgout 0\n"
+put 1/schedstat "6000000 0 2\n"
+sample
+# the third: CPU 1 runs 10 s, more than any interval holds, as memory stalls do; IO stalls 5 us;
+# 3072 bits; and 8 MB written, more than was read, for the sample after
+cpus 5000000 10000000000 > "$d/schedstat"
+pressure io 105
+pressure memory 10000100
+put sys/kernel/random/entropy_avail "3072\n"
+put vmstat "pgpgin 2048\npgpgout 8192\n"
+end_chart
+
+python3 - "$d"/out/*.json "$d"/out/*.svg <<'PY'
+import json, re, sys
+chart = json.load(open(sys.argv[1]))
+svg = open(sys.argv[2]).read()
+rows = [dict(zip(chart["sample_columns"], row)) for row in chart["samples"]]
+errors = []
+def check(ok, what):
+    if not ok:
+        errors.append(what)
+
+# the CPU counters each sample read: CPU 0's 5 ms in the first interval, CPU 1's 10 s in the second
+check([b["cpu_run_ns"] - a["cpu_run_ns"] for a, b in zip(rows, rows[1:3])] == [5000000, 10000000000],
+      "the samples did not read the CPUs as the fixture ran them: %s" % [r["cpu_run_ns"] for r in rows[:3]])
+run = {0: [5e6, 0] + [0] * len(rows), 1: [0, 10e9] + [0] * len(rows)}
+
+graphs = {}
+for y, body in re.findall(r'<g transform="translate\(10,([0-9.]+)\)">\n(.*?)</g>', svg, re.S):
+    title = re.search(r'<text class="t2" x="5" y="-15">([^<:,]*)', body)
+    if not title:
+        continue
+    title = title.group(1)
+    box = re.search(r'<rect class="box" [^>]*height="([0-9.]+)"', body)
+    graphs[title] = {"y": float(y), "height": float(box.group(1)), "body": body}
+order = ["IO utilization - read", "IO utilization - write", "CPU[overall] utilization",
+         "CPU[0] utilization", "CPU[1] utilization", "CPU pressure", "IO pressure", "Memory pressure",
+         "Processes", "Entropy pool size", "Memory allocation - Pss"]
+check(list(graphs) == order, "the graphs are\n  %s\nnot\n  %s" % (list(graphs), order))
+
+def bars(title, cls):
+    """{x: (width, height)} of a graph's bars, at 100px a second"""
+    return {float(x): (float(w), float(h)) for x, w, h in
+            re.findall(r'<rect class="%s" x="([0-9.]+)" y="[-0-9.]+" width="([0-9.]+)" height="([0-9.]+)"' % cls,
+                       graphs.get(title, {}).get("body", ""))}
+# the entropy graph has a bar for every interval, however small: where each starts, and how long
+intervals = sorted(bars("Entropy pool size", "cpu").items())
+check(len(intervals) == len(rows) - 1, "the entropy graph has %d bars for %d samples" % (len(intervals), len(rows)))
+dts = [w / 100 for _, (w, _) in intervals]
+def close(a, b): # the SVG's widths say an interval to 10 us
+    return abs(a - b) <= b / 100 + 0.01
+def expect(title, cls, shares):
+    want = {i: min(s, 1.0) * 100 for i, s in enumerate(shares) if s >= 0.001}
+    got = {}
+    for x, (w, h) in bars(title, cls).items():
+        i = min(range(len(intervals)), key=lambda i: abs(intervals[i][0] - x))
+        got[i] = h
+    ok = got.keys() == want.keys() and all(close(got[i], want[i]) for i in want)
+    check(ok, "%s draws %s bars %s, not %s" % (title, cls, {i: round(h, 3) for i, h in got.items()},
+                                               {i: round(h, 3) for i, h in want.items()}))
+
+rate = {d: [(b[d] - a[d]) / dt for a, b, dt in zip(rows, rows[1:], dts)] for d in ("pgpgin_kb", "pgpgout_kb")}
+peak = max(rate["pgpgin_kb"] + rate["pgpgout_kb"])
+for title, d in (("IO utilization - read", "pgpgin_kb"), ("IO utilization - write", "pgpgout_kb")):
+    expect(title, "bi" if d == "pgpgin_kb" else "bo", [r / peak for r in rate[d]])
+    body = graphs.get(title, {}).get("body", "")
+    scale = [float(v) for v in re.findall(r'full height ([0-9.]+) MB/s, both graphs', body)]
+    check(len(scale) == 1 and close(scale[0], peak / 1024),
+          "%s says its full height is %s MB/s, not the peak of both graphs, %.2f" % (title, scale, peak / 1024))
+    labels = [float(v) for v in re.findall(r'<text class="sec" x="[0-9.]+" y="[0-9.]+">([0-9.]+) MB/s</text>', body)]
+    check(len(labels) == 1 and close(labels[0], max(rate[d]) / 1024),
+          "%s names its peak as %s MB/s, not %.2f" % (title, labels, max(rate[d]) / 1024))
+
+expect("CPU[overall] utilization", "cpu", [(run[0][i] + run[1][i]) / 2 / 1e9 / dt for i, dt in enumerate(dts)])
+for c in (0, 1):
+    expect("CPU[%d] utilization" % c, "cpu", [run[c][i] / 1e9 / dt for i, dt in enumerate(dts)])
+
+for resource in ("cpu", "io", "memory"):
+    title = {"cpu": "CPU", "io": "IO", "memory": "Memory"}[resource] + " pressure"
+    for which in ("some", "full"):
+        col = "%s_%s_us" % (resource, which)
+        expect(title, "p" + which, [(b[col] - a[col]) / 1e6 / dt for a, b, dt in zip(rows, rows[1:], dts)])
+
+entropy = [512, 1024] + [3072] * len(dts)
+expect("Entropy pool size", "cpu", [entropy[i + 1] / 4096 for i in range(len(dts))])
+
+for (above, a), (below, b) in zip([(t, graphs[t]) for t in order if t in graphs][:-1],
+                                  [(t, graphs[t]) for t in order if t in graphs][1:]):
+    # the next title sits 15px above its graph, at 12px
+    check(a["y"] + a["height"] <= b["y"] - 15 - 12,
+          "%s, %.0fpx from y=%.0f, runs into %s at y=%.0f" % (above, a["height"], a["y"], below, b["y"]))
+
+width, height = (float(v) for v in re.search(r'<svg width="([0-9.]+)px" height="([0-9.]+)px"', svg).groups())
+last = graphs.get(order[-1], {"y": 0, "height": 0})
+bottom = last["y"] + last["height"]
+check(bottom <= height <= bottom + 7 * 20,
+      "the page is %.0fpx tall and its last graph ends at %.0fpx" % (height, bottom))
+
+tables = [int(x) for x in re.findall(r'<g transform="translate\(([0-9]+),200\)">\n<text class="t2"', svg)]
+gaps = {b - a for a, b in zip(tables, tables[1:])}
+check(len(tables) == 4 and len(gaps) == 1 and min(gaps) > 0 and tables[-1] + min(gaps) <= width,
+      "tables at x=%s on a page %.0fpx wide" % (tables, width))
+
+for e in errors:
+    print("not ok - " + e)
+sys.exit(1 if errors else 0)
+PY

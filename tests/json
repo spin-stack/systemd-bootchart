@@ -3,10 +3,8 @@
 # beside the SVG, and a program reads them back, every field as the fixture set it and as the
 # SVG of the same run says it.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc/pressure" "$d/out"
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/pressure"
 
 put() {
         printf "$2" > "$proc/$1"
@@ -41,14 +39,11 @@ process 62 1 'say "hi"\\' /system.slice/systemd-journald.service 1000000 250000
 process 64 1 'tab\there' /init.scope 1000000 0
 put 62/smaps_rollup "Pss: 3000 kB\n"
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -p -f 100 -n 20 &
-sampler=$!
-sleep 0.1
-# what the process does while the chart runs: 1 ms of CPU, 0.25 ms waiting, 4 KB read, 1 KB written
-# io before schedstat: the sampler reads io in the sample that sees the process ran
+chart -r -c -p -f 100
+# what the process does while the chart runs: 1.5 ms of CPU, 0.25 ms waiting, 4 KB read, 1 KB written
 put 62/io "read_bytes: 8192\nwrite_bytes: 1024\n"
-put 62/schedstat "2000000 500000 2\n"
-wait $sampler
+put 62/schedstat "2500000 500000 2\n"
+end_chart
 
 python3 - "$d"/out/*.json "$d"/out/*.svg <<'PY'
 import json, re, sys
@@ -80,7 +75,7 @@ check(len(ps) == svg_says(r"([0-9]+) processes,"), "a process for each the heade
 for pid, fields in {
         62: {"ppid": 1, "name": 'say "hi"\\', "cgroup": "/system.slice/systemd-journald.service",
              "unit": "systemd-journald.service", "first_seen": times[0], "last_seen": times[-1],
-             "cpu_ns": 1000000, "wait_ns": 250000, "read_bytes": 4096, "write_bytes": 1024, "pss_max_kb": 3000},
+             "cpu_ns": 1500000, "wait_ns": 250000, "read_bytes": 4096, "write_bytes": 1024, "pss_max_kb": 3000},
         64: {"name": "tab\there", "unit": "init.scope", "cpu_ns": 0, "pss_max_kb": 0},
         2: {"cgroup": "/", "unit": "/"},
         63: {"unit": "systemd-user-sessions.service"}}.items():
