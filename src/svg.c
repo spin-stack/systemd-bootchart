@@ -865,9 +865,10 @@ static void svg_ps_bars(FILE *of,
                         double interval) {
 
         struct ps_struct *ps;
-        int i = 0;
+        struct ps_struct *self;
+        struct ps_sched_struct *own;
+        struct list_sample_data *s;
         int j = 0;
-        int pid;
         double w = 0.0;
 
         fprintf(of, "<!-- Process graph -->\n");
@@ -1029,44 +1030,40 @@ static void svg_ps_bars(FILE *of,
                 fprintf(of, "\n");
         }
 
-        /* last pass - determine when idle */
-        pid = getpid();
-        /* make sure we start counting from the point where we actually have
-         * data: assume that bootchart's first sample is when data started
-         */
-
-        ps = ps_first;
-        while (ps->next_ps) {
-                ps = ps->next_ps;
-                if (ps->pid == pid)
-                        break;
-        }
-        if (ps == ps_first)
+        /* last pass - determine when idle, from the first sample that saw processes on */
+        if (!ps_first->next_ps)
                 return;
 
-        /* need to know last node first */
-        ps->sample = ps->first;
-        if (ps->sample->next)
-                i = ps->sample->next->sampledata->counter;
+        /* the sampler's own record: /proc does not list it in a --proc fixture or another pid
+         * namespace, and then no CPU time is taken off as its own */
+        for (self = ps_first->next_ps; self && self->pid != getpid(); self = self->next_ps)
+                ;
+        own = self ? self->first->next : NULL;
 
-        while (ps->sample->next && i<(n_samples-(arg_hz/2))) {
-                double crt;
-                double brt;
+        for (s = ps_first->next_ps->first->sampledata;
+             s && s->counter < n_samples - arg_hz / 2;
+             s = s->link_prev) {
+                struct list_sample_data *s_hz = s;
+                const struct ps_sched_struct *o;
+                double crt = 0.0;
+                double brt = 0.0;
                 int c;
                 int ii;
-                struct ps_sched_struct *sample_hz;
 
-                ps->sample = ps->sample->next;
-                sample_hz = ps->sample;
-                for (ii = 0; (ii < (int)arg_hz/2) && sample_hz->next; ii++)
-                        sample_hz = sample_hz->next;
+                for (ii = 0; ii < (int)arg_hz / 2 && s_hz->link_prev; ii++)
+                        s_hz = s_hz->link_prev;
 
                 /* subtract bootchart cpu utilization from total */
-                crt = 0.0;
                 for (c = 0; c < n_cpus; c++)
-                        crt += sample_hz->sampledata->runtime[c] - ps->sample->sampledata->runtime[c];
+                        crt += s_hz->runtime[c] - s->runtime[c];
 
-                brt = sample_hz->runtime - ps->sample->runtime;
+                /* and the sampler's, over its samples between the two */
+                while (own && own->sampledata->counter < s->counter)
+                        own = own->next;
+                for (o = own; o && o->next && o->next->sampledata->counter <= s_hz->counter; o = o->next)
+                        ;
+                if (own)
+                        brt = o->runtime - own->runtime;
                 /*
                  * our definition of "idle":
                  *
@@ -1074,7 +1071,7 @@ static void svg_ps_bars(FILE *of,
                  * defaults to 4.0%, which experimentally, is where atom idles
                  */
                 if ((crt - brt) < (interval / 2.0)) {
-                        idletime = ps->sample->sampledata->sampletime - graph_start;
+                        idletime = s->sampletime - graph_start;
                         fprintf(of, "\n<!-- idle detected at %.03f seconds -->\n", idletime);
                         fprintf(of, "<line class=\"idle\" x1=\"%.03f\" y1=\"%.03f\" x2=\"%.03f\" y2=\"%.03f\" />\n",
                                 time_to_graph(idletime),
@@ -1093,8 +1090,6 @@ static void svg_ps_bars(FILE *of,
                                         to_ms(idletime));
                         break;
                 }
-
-                i++;
         }
 }
 

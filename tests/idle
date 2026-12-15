@@ -1,14 +1,19 @@
 #! /bin/sh
 # The idle mark says when the boot went idle: at the first sample after which, for half a second
-# of samples, the CPUs ran less than half an interval besides what the sampler itself ran. The
-# sampler's own CPU time is what /proc says of its pid; a /proc that does not list it, a --proc
-# fixture's or another pid namespace's, says it ran none, so nothing is taken off, and no other
-# process's CPU time is taken for it (#87).
+# of samples, the CPUs ran less than half an interval besides what the sampler itself ran. The last
+# half second of samples is not looked at: it has no half second after it. The sampler's own CPU time is what /proc says of its pid; a /proc that does not list it, a
+# --proc fixture's or another pid namespace's, says it ran none, so nothing is taken off, and no
+# other process's CPU time is taken for it (#87).
 set -e
 . "${0%/*}/chart.sh"
 
+# -f 10: half a second is 5 samples, an interval 100 ms. Each case is who runs the CPU for 100 ms
+# by each of the samples 1 to 15: pid 1 (1), the sampler (s), which /proc lists only then, or no
+# one (.); and the sample idle is marked at, if any. Sample 16 reads what 15 did. The sampler had
+# run 1 s before /proc lists it, which is not taken off.
 fail=0
-for case in absent listed quiet; do
+for case in "busy 111111111111..." "quiet 1111....1.....1 9" "listed 11111ssssssssss 5" "still ............... 0"; do
+        set -- $case
         rm -rf "$proc" "$d/out" "$d/self"
         mkdir -p "$proc/1/task" "$d/out"
         printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
@@ -18,48 +23,49 @@ for case in absent listed quiet; do
         printf "0::/init.scope\n" > "$proc/1/cgroup"
         printf "%012d 0 1\n" 0 > "$proc/1/schedstat"
 
-        # -f 10: half a second is 5 samples, an interval 100 ms. pid 1 runs all a CPU runs: 100 ms
-        # by each sample, or in quiet by each of the first five only.
         chart -r -f 10
-        if [ $case = listed ]; then
+        case $2 in *s*)
                 mkdir -p "$d/self/task"
                 printf "bootchart\n" > "$d/self/comm"
                 printf "$sampler (bootchart) S 1 0 0\n" > "$d/self/stat"
                 printf "0::/init.scope\n" > "$d/self/cgroup"
-                printf "0 0 1\n" > "$d/self/schedstat"
+                printf "%012d 0 1\n" 1000000000 > "$d/self/schedstat"
                 mv "$d/self" "$proc/$sampler"
-        fi
-        k=1
-        while [ $k -le 14 ]; do
-                rt=$((k * 100000000))
-                [ $case != quiet ] || [ $k -le 5 ] || rt=500000000
-                printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 %012d 0 1\n" $rt > "$d/schedstat"
-                printf "%012d 0 1\n" $rt 1<> "$proc/1/schedstat"
-                [ $k = 14 ] || sample
-                k=$((k + 1))
+        esac
+        runs=$2 cpu=0 init=0 own=1000000000
+        while [ -n "$runs" ]; do
+                rest=${runs#?}
+                case ${runs%"$rest"} in
+                1) cpu=$((cpu + 100000000)) init=$((init + 100000000)) ;;
+                s) cpu=$((cpu + 100000000)) own=$((own + 100000000)) ;;
+                esac
+                runs=$rest
+                printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 %012d 0 1\n" $cpu > "$d/schedstat"
+                printf "%012d 0 1\n" $init 1<> "$proc/1/schedstat"
+                [ ! -d "$proc/$sampler" ] || printf "%012d 0 1\n" $own 1<> "$proc/$sampler/schedstat"
+                [ -z "$runs" ] || sample
         done
         end_chart
 
-        python3 - "$d"/out/*.svg "$d"/out/*.json $case $sampler <<'PY' || fail=1
+        python3 - "$d"/out/*.svg "$d"/out/*.json $sampler "$@" <<'PY' || fail=1
 import json, re, sys
 svg = open(sys.argv[1]).read()
 chart = json.load(open(sys.argv[2]))
-case, sampler = sys.argv[3], int(sys.argv[4])
+sampler, case, runs = int(sys.argv[3]), sys.argv[4], sys.argv[5]
+at = int(sys.argv[6]) if len(sys.argv) > 6 else None
 pids = [p["pid"] for p in chart["processes"]]
 times = [s[0] for s in chart["samples"]]
-want = [1, sampler] if case == "listed" else [1]
-if pids != want or len(times) < 16:
-    print("not ok - %s: the chart lists pids %s over %d samples, not %s over 16" % (case, pids, len(times), want))
+want = [1, sampler] if "s" in runs else [1]
+if pids != want or len(times) != 17:
+    print("not ok - %s: the chart lists pids %s over %d samples, not %s over 17" % (case, pids, len(times), want))
     sys.exit(1)
 idle = re.findall(r"<!-- idle detected at ([0-9.]+) seconds -->", svg)
 lines = svg.count('<line class="idle"')
-if case == "quiet":
-    # the CPU runs nothing from sample 5 on
-    if len(idle) != 1 or lines != 1 or abs(float(idle[0]) - times[5]) > 0.0011:
-        print("not ok - %s: idle is marked at %s with %d lines, not once at sample 5's %.3f s" % (case, idle, lines, times[5]))
-        sys.exit(1)
-elif idle or lines:
-    print("not ok - %s: a CPU busy throughout is marked idle at %s with %d lines" % (case, idle, lines))
+if at is None and (idle or lines):
+    print("not ok - %s: a CPU busy but in its last half second is marked idle at %s with %d lines" % (case, idle, lines))
+    sys.exit(1)
+if at is not None and (len(idle) != 1 or lines != 1 or abs(float(idle[0]) - times[at]) > 0.0011):
+    print("not ok - %s: idle is marked at %s with %d lines, not once at sample %d's %.3f s" % (case, idle, lines, at, times[at]))
     sys.exit(1)
 PY
 done
