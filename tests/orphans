@@ -1,0 +1,51 @@
+#! /bin/sh
+# A /proc that lists no pid 1, as a fixture or a /proc mounted with hidepid= can, is charted all the
+# same (#71). The first process recorded is the root of the tree; each other hangs from its parent
+# when that was recorded before it, else from the root, whose pid its ppid then names. Each process
+# is drawn once, and none is its own parent, even one whose stat names itself.
+set -e
+. "${0%/*}/chart.sh"
+
+process() { # pid ppid comm
+        mkdir -p "$d/new/task"
+        printf "$3\n" > "$d/new/comm"
+        printf "$1 ($3) S $2 0 0\n" > "$d/new/stat"
+        printf "0::/init.scope\n" > "$d/new/cgroup"
+        printf "" > "$d/new/cmdline"
+        printf "1000000 0 1\n" > "$d/new/schedstat"
+        mv "$d/new" "$proc/$1"
+}
+
+fail=0
+# each case: the processes as pid:ppid, then each one's expected ppid in the chart, root first
+for case in "4242:1 / 4242:1" "7:3 8:7 9:8 10:8 11:3 / 7:3 8:7 9:8 10:8 11:7" "5:5 6:6 / 5:5 6:5"; do
+        rm -rf "$proc" "$d/out"
+        mkdir -p "$proc" "$d/out"
+        printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
+        printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+        for p in ${case%% / *}; do
+                process ${p%:*} ${p#*:} p${p%:*}
+        done
+        samples=0
+        chart -r -f 10 2>"$d/err"
+        end_chart
+        ! grep -F 'runtime error' "$d/err" || { echo "not ok - '$case' undefined behavior"; fail=1; }
+        python3 - "$d"/out/*.svg "$d"/out/*.json "${case#* / }" <<'PY' || fail=1
+import json, re, sys, xml.etree.ElementTree as ET
+svg, js, want = sys.argv[1:]
+text = open(svg).read()
+ET.fromstring(text)
+want = {int(p): int(q) for p, q in (w.split(":") for w in want.split())}
+drawn = [(int(p), int(q)) for p, q in re.findall(r"<!-- \S+ \[([0-9]+)\] ppid=([0-9]+) ", text)]
+listed = {p["pid"]: p["ppid"] for p in json.load(open(js))["processes"]}
+ok = True
+if sorted(drawn) != sorted(want.items()):
+    print("not ok - drawn as pid, ppid %s, not each once as %s" % (drawn, sorted(want.items())))
+    ok = False
+if listed != want:
+    print("not ok - the JSON lists pid: ppid %s, not %s" % (listed, want))
+    ok = False
+sys.exit(not ok)
+PY
+done
+exit $fail
