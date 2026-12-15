@@ -89,6 +89,7 @@ EXTRA_DIST = \
 	tests/sample-cost \
 	tests/conf \
 	tests/growth \
+	tests/bars \
 	tests/tables \
 	tests/reused-pid \
 	tests/chart-start \
@@ -219,6 +220,7 @@ TESTS = \
 	tests/sample-cost \
 	tests/conf \
 	tests/growth \
+	tests/bars \
 	tests/tables \
 	tests/reused-pid \
 	tests/chart-start \
