@@ -97,6 +97,7 @@ EXTRA_DIST = \
 	tests/chart-start \
 	tests/schedstat \
 	tests/graphs \
+	tests/idle \
 	tests/chart.sh \
 	.github/growth
 
@@ -229,7 +230,8 @@ TESTS = \
 	tests/pss-graph \
 	tests/chart-start \
 	tests/schedstat \
-	tests/graphs
+	tests/graphs \
+	tests/idle
 
 substitutions = \
 	'|rootlibexecdir=$(rootlibexecdir)|'
