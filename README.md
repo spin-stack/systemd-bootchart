@@ -95,6 +95,7 @@ sudo ./systemd-bootchart-linux-amd64 -r -c -f 50 -n 500 -o .
 
 It samples 50 times a second for 10 seconds. Run it as root to read every process's disk
 amounts. `systemd-bootchart(1)` lists the options and `bootchart.conf(5)` the configuration keys.
+The release binary ships without them. `--help` lists the options, and `man/` holds their sources.
 
 ## Read the chart
 
@@ -166,9 +167,9 @@ and deleted 5624 under `src/`.
 - With `-c`, a table of CPU, wait, and disk by unit.
 - The disk graphs draw each sampling interval on its own. Upstream averaged over 250 ms.
 - `bootchart-DATE.json` beside each SVG.
-- The header says what sampling cost. A sample keeps its `/proc` files open between samples,
-  which took the median cost from 3975 µs to 2617 µs on a host with about 490 processes
-  ([#18](https://github.com/spin-stack/systemd-bootchart/pull/18)).
+- The header says what sampling cost. A sample keeps its `/proc` files open between samples.
+  On a host with about 490 processes, that took this repository's median cost per sample from
+  3975 µs to 2617 µs ([#18](https://github.com/spin-stack/systemd-bootchart/pull/18)).
 - `--proc=PATH` samples a directory laid out as `/proc`, which is how the tests run.
 - The configuration parser no longer carries its own hashmap and string-vector code.
 
@@ -204,9 +205,10 @@ make check
 ```
 
 Most tests need no particular kernel. A test skips when the host lacks what it needs: `strace`,
-`git` and `python3`, unprivileged user namespaces, 200 processes to sample, or an uptime under an
-hour. In CI, a skip of `tests/conf`, `tests/reused-pid`, `tests/opens`, or `tests/hup-first` is a
-failure. Each test leaves its log in `tests/<name>.log`.
+`git` and `python3`, a C compiler, unprivileged user namespaces, 200 processes to sample, or an
+uptime under an hour. In CI, a skip of `tests/chart-start`, `tests/conf`, `tests/fd-limit`,
+`tests/hup-first`, `tests/opens`, or `tests/reused-pid` is a failure.
+Each test leaves its log in `tests/<name>.log`.
 
 Before opening a pull request, run `.github/growth origin/main HEAD`. If an area grows, add a
 `Grows: <area> <code|tests> <lines> <why>` trailer to a commit.
