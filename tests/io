@@ -6,10 +6,7 @@
 # know what each process read and wrote, and the JSON has null, not 0, which a boot that read
 # nothing from disk would show.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc" "$d/out"
+. "${0%/*}/chart.sh"
 
 put() {
         printf "$2" > "$proc/$1"
@@ -21,7 +18,6 @@ process() { # pid ppid comm cgroup runtime-ns read-bytes write-bytes
         put "$1/stat" "$1 ($3) S $2 0 0\n"
         put "$1/cgroup" "0::$4\n"
         put "$1/cmdline" ""
-        # io before schedstat: the sampler reads io in the sample that sees the process ran
         put "$1/io" "rchar: 0\nwchar: 0\nsyscr: 0\nsyscw: 0\nread_bytes: $6\nwrite_bytes: $7\ncancelled_write_bytes: 0\n"
         put "$1/schedstat" "$5 0 1\n"
 }
@@ -33,18 +29,16 @@ process 62 1 systemd-journal /system.slice/systemd-journald.service 1000000 0 0
 rm "$proc/62/io"
 ln -s io "$proc/62/io"
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
-sampler=$!
-sleep 0.15
+chart -r -f 100
 # journald reads 12 MB and writes 2.5 MB while it runs; then it reads more without running, which a
 # process cannot do, so the chart keeps what it read while it ran
 printf "read_bytes: 0\nwrite_bytes: 0\n" > "$d/io"
 mv "$d/io" "$proc/62/io"
 process 62 1 systemd-journal /system.slice/systemd-journald.service 3000000 12000000 2500000
 put 1/schedstat "6000000 0 2\n"
-sleep 0.1
+sample
 put 62/io "read_bytes: 99000000\nwrite_bytes: 2500000\n"
-wait $sampler
+end_chart
 
 svg=$(echo "$d"/out/*.svg)
 fail=0
