@@ -90,6 +90,18 @@ for fill, _, _, h in rects:
 if sorted(fills) != [1001, 20000, 30000, 40000, 50000] or len(set.union(*fills.values())) != 5 \
         or any(len(f) != 1 for f in fills.values()):
     sys.exit("not ok - blocks by kB and fill %s, not sync, late, mid, small grown and big, one fill each" % fills)
+counts = {}
+for fill, _, _, h in rects:
+    if fill != GREY:
+        kb = round(float(h) / per_kb)
+        counts[kb] = counts.get(kb, 0) + 1
+# pids 1 to 5 were read by the first sample, which is not drawn
+sampled = {}
+for pid, pss in re.findall(r'<!-- \S+ \[(\d+)\] pss=([\d,]*) -->', svg):
+    for kb in pss.split(",")[1 if int(pid) <= 5 else 0:-1]:
+        sampled[int(kb)] = sampled.get(int(kb), 0) + 1
+if any(counts[kb] != sampled.get(kb) for kb in counts):
+    sys.exit("not ok - blocks by kB %s, not one at each sample that read it %s" % (counts, sampled))
 drawn = {}
 for fill, x, _, h in rects:
     drawn[x] = drawn.get(x, 0) + float(h)
