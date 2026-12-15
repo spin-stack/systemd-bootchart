@@ -108,6 +108,7 @@ struct ps_struct {
         int comm;
         int io;
         bool no_io;
+        bool io_read;
         int cgroup_fd;
         struct ps_thread *threads;
         size_t n_threads, n_threads_allocated;

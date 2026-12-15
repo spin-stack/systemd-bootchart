@@ -32,9 +32,7 @@ const char *ps_unit(const struct ps_struct *ps);
 void ps_close_files(struct ps_struct *ps);
 double ps_cpu_ns(const struct ps_struct *ps);
 double ps_wait_ns(const struct ps_struct *ps);
-uint64_t ps_read_bytes(const struct ps_struct *ps);
-uint64_t ps_write_bytes(const struct ps_struct *ps);
-bool io_counted(void);
+bool ps_io(const struct ps_struct *ps, uint64_t *read_bytes, uint64_t *write_bytes);
 int log_sample(DIR *proc,
                int sample,
                struct ps_struct *ps_first,

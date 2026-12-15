@@ -883,6 +883,7 @@ static void svg_ps_bars(FILE *of,
                 _cleanup_free_ char *enc_name = NULL, *escaped = NULL;
                 double endtime;
                 double starttime;
+                uint64_t read_bytes, write_bytes;
 
                 if (!utf8_is_printable(ps->name, strlen(ps->name)))
                         escaped = utf8_escape_non_printable(ps->name);
@@ -1003,7 +1004,8 @@ static void svg_ps_bars(FILE *of,
                 else
                         fprintf(of, "%.01fms", to_ms(ps_cpu(ps)));
                 svg_wait_amount(of, ps_wait(ps));
-                svg_io_amounts(of, ", ", ps_read_bytes(ps), ps_write_bytes(ps));
+                if (ps_io(ps, &read_bytes, &write_bytes))
+                        svg_io_amounts(of, ", ", read_bytes, write_bytes);
                 fprintf(of, "</tspan> <![CDATA[%s]]></text>\n", strempty(ps_unit(ps)));
 
                 /* paint lines to the parent process */
@@ -1156,6 +1158,8 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 double wait;
                 uint64_t read_bytes;
                 uint64_t write_bytes;
+                /* a process of the unit whose io is unknown makes the unit's sum unknown */
+                bool io_unknown;
                 int processes;
         } units[256] = {};
         const struct unit_total *u;
@@ -1166,6 +1170,7 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
         ps = ps_first;
         while ((ps = get_next_ps(ps, ps_first))) {
                 const char *unit = ps_unit(ps);
+                uint64_t read_bytes, write_bytes;
 
                 if (!unit)
                         continue;
@@ -1179,10 +1184,11 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 }
                 units[n].total += ps_cpu(ps);
                 units[n].wait += ps_wait(ps);
-                units[n].read_bytes += ps_read_bytes(ps);
-                units[n].write_bytes += ps_write_bytes(ps);
+                units[n].io_unknown |= !ps_io(ps, &read_bytes, &write_bytes);
+                units[n].read_bytes += read_bytes;
+                units[n].write_bytes += write_bytes;
                 /* the processes whose amounts the row sums (#20) */
-                if (ps_cpu(ps) > 0 || ps_wait(ps) > 0 || ps_read_bytes(ps) > 0 || ps_write_bytes(ps) > 0)
+                if (ps_cpu(ps) > 0 || ps_wait(ps) > 0 || read_bytes > 0 || write_bytes > 0)
                         units[n].processes++;
         }
 
@@ -1194,7 +1200,8 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 u = top.item[n];
                 fprintf(of, "%3.01fms", to_ms(u->total));
                 svg_wait_amount(of, u->wait);
-                svg_io_amounts(of, ", ", u->read_bytes, u->write_bytes);
+                if (!u->io_unknown)
+                        svg_io_amounts(of, ", ", u->read_bytes, u->write_bytes);
                 fprintf(of, " - <![CDATA[%s]]> (%d %s)</text>\n",
                         u->unit, u->processes, u->processes == 1 ? "process" : "processes");
         }
@@ -1206,17 +1213,23 @@ static void svg_top_ten_io(FILE *of, struct ps_struct *ps_first) {
         struct top top = {};
         struct ps_struct *ps = ps_first;
         const struct ps_struct *p;
+        uint64_t read_bytes, write_bytes;
+        bool counted = false;
         size_t n;
 
         while ((ps = get_next_ps(ps, ps_first)))
-                top_put(&top, ps, (double) ps_read_bytes(ps) + ps_write_bytes(ps));
+                if (ps_io(ps, &read_bytes, &write_bytes)) {
+                        counted = true;
+                        top_put(&top, ps, (double) read_bytes + write_bytes);
+                }
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top disk I/O:</text>\n");
-        if (!io_counted())
+        if (!counted)
                 fprintf(of, "<text class=\"t3\" x=\"20\" y=\"20\">unknown: no /proc/PID/io could be read</text>\n");
         for (n = 0; top_row(of, &top, n); n++) {
                 p = top.item[n];
-                svg_io_amounts(of, "", ps_read_bytes(p), ps_write_bytes(p));
+                ps_io(p, &read_bytes, &write_bytes);
+                svg_io_amounts(of, "", read_bytes, write_bytes);
                 fprintf(of, " - <![CDATA[%s]]> [%d]</text>\n", p->name, p->pid);
         }
 }
