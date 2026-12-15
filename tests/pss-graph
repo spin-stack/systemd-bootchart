@@ -1,0 +1,62 @@
+#! /bin/sh
+# With -p, the memory graph draws the processes that hold 2 MB or less as one grey block of what
+# they hold together, the first process among them (#73). Each process drawn on its own above it
+# is labelled at the middle of its block where it starts to be drawn on its own: at the first
+# sample, or when it grows.
+set -e
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc" "$d/out"
+printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
+printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+process() { # pid comm ppid pss-kb: built aside, then moved in whole
+        p=$d/$1
+        mkdir -p "$p/task"
+        echo "$2" > "$p/comm"
+        echo "$1 ($2) S $3 0 0" > "$p/stat"
+        : > "$p/cmdline"
+        printf "read_bytes: 0\nwrite_bytes: 0\n" > "$p/io"
+        echo "Pss: $4 kB" > "$p/smaps_rollup"
+        echo "1000 0 1" > "$p/schedstat"
+        mv "$p" "$proc/$1"
+}
+sampled() { # the sampler keeps smaps open from the sample that first sees a process
+        until ls -l /proc/$(tr -d ' ' < /proc/$t/task/$t/children)/fd 2>/dev/null | grep -qF "$proc/$1/smaps_rollup"; do
+                kill -0 $t
+                sleep 0.01
+        done
+}
+process 1 init 0 500
+process 2 small 1 800
+process 3 big 1 50000
+process 4 mid 1 30000
+
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -f 10 -n 20 >/dev/null &
+t=$!
+# the graph starts at the second sample: pid 5 holds nothing, and once a later sample has seen it,
+# that sample, the first drawn or after it, has read pid 2 as small
+sampled 4
+process 5 empty 1 0
+sampled 5
+printf "Pss: 40000 kB\n" 1<> "$proc/2/smaps_rollup"
+wait $t
+
+python3 - "$d"/out/*.svg <<'PY'
+import re, sys
+svg = open(sys.argv[1]).read()
+graph = svg[svg.index('Memory allocation - Pss'):svg.index('PSS map')]
+rects = re.findall(r'<rect class="clrw" style="fill: ([^"]+)" x="[^"]+" y="([^"]+)" width="[^"]+" height="([^"]+)"', graph)
+middles = [float(y) + float(h) / 2 for _, y, h in rects]
+# big's 50000 kB is the tallest block: it gives the scale
+per_kb = max(float(h) for _, _, h in rects) / 50000
+grey = [float(h) / per_kb for fill, _, h in rects if fill == "rgb(64,64,64)"]
+if abs(grey[0] - 1300) > 1 or abs(grey[-1] - 500) > 1:
+    sys.exit("not ok - the grey block holds %s kB, not 1300 kB then 500 kB" % grey)
+labels = re.findall(r'<text x="[^"]+" y="([^"]+)"><!\[CDATA\[(.*?)\]\]>', graph)
+if sorted(name for _, name in labels) != ["big", "mid", "small"]:
+    sys.exit("not ok - labels %s, not big, mid and small" % labels)
+off = [(name, y) for y, name in labels if all(abs(float(y) - m) > 0.002 for m in middles)]
+if off:
+    sys.exit("not ok - labels %s not at the middle of a block (%s)" % (off, sorted(middles)))
+PY
