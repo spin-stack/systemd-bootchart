@@ -9,10 +9,8 @@ command -v cc >/dev/null || {
         echo "SKIP: no cc"
         exit 77
 }
-d=$(mktemp -d)
-trap 'kill $sampler 2>/dev/null || :; rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc/1/task" "$d/out"
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/1/task"
 
 # the boot clock held at 1000 s while $d/frozen exists, and running on from there after; by the
 # syscall, as ASan's runtime calls clock_gettime itself
@@ -50,21 +48,10 @@ printf "init\n" > "$proc/1/comm"
 printf "1 (init) S 0 0 0\n" > "$proc/1/stat"
 printf "1000 0 1\n" > "$proc/1/schedstat"
 
-# until the sampler holds the process's schedstat open, which it does once it has read it
-read_by_sampler() { # pid
-        i=0
-        until ls -l /proc/$sampler/fd 2>/dev/null | grep -qF -- "-> $proc/$1/schedstat"; do
-                i=$((i + 1))
-                [ $i -lt 3000 ] || { echo "not ok - the sampler never read $1"; exit 1; }
-                sleep 0.01
-        done
-}
-
 touch "$d/frozen"
-FROZEN=$d/frozen LD_PRELOAD=$d/clock.so ASAN_OPTIONS=verify_asan_link_order=0 \
-        ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
-sampler=$!
-read_by_sampler 1
+export FROZEN=$d/frozen LD_PRELOAD=$d/clock.so ASAN_OPTIONS=verify_asan_link_order=0
+chart -r -f 100
+unset FROZEN LD_PRELOAD ASAN_OPTIONS
 rm "$d/frozen"
 hz=$(getconf CLK_TCK)
 c=$((1000 * hz))
@@ -76,11 +63,7 @@ for start in $((c - 2)) $((c - 1)) $c $((c + 1)); do
         printf "85000000 0 10\n" > "$d/$pid/schedstat"
         mv "$d/$pid" "$proc/$pid"
 done
-for pid in 8 9 10 11; do
-        read_by_sampler $pid
-done
-kill -HUP $sampler
-wait $sampler
+end_chart
 
 python3 - "$d"/out/*.svg "$d"/out/*.json $c <<'PY'
 import json, sys

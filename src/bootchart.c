@@ -150,7 +150,7 @@ static void help(void) {
                "  -F --no-filter       Disable filtering of unimportant or ephemeral processes\n"
                "  -C --cmdline         Display full command lines with arguments\n"
                "  -c --control-group   Display process control group\n"
-               "     --per-cpu         Draw each CPU utilization and wait bar also\n"
+               "     --per-cpu         Draw a utilization graph for each CPU below the overall one\n"
                "     --proc=PATH       Sample processes from PATH instead of [%s]\n"
                "  -h --help            Display this message\n\n"
                "See bootchart.conf for more information.\n",

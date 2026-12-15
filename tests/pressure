@@ -4,10 +4,8 @@
 # schedstat run_delay, its threads' included. It draws no graph of the CPUs' summed run delay,
 # which counts two tasks waiting at once twice and on one CPU sat at its ceiling through a boot.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc/pressure" "$d/out"
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/pressure"
 
 put() {
         printf "$2" > "$proc/$1"
@@ -36,17 +34,16 @@ process 74 1 systemd-udevd 0 0
 mkdir -p "$proc/74/task/75"
 put 74/task/75/schedstat "0 0 1\n"
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 40 &
-sampler=$!
-sleep 0.15
-# a second of CPU stall in one 10 ms interval fills it; IO stalls some and full
-pressure cpu 1001000 0
+chart -r -f 100
+# 1000 s of CPU stall in one interval fills it, however long the test makes that interval; IO
+# stalls some and full
+pressure cpu 1000001000 0
 pressure io 1201000 1100500
 # udevd runs 2 ms and waits 2 ms, and its second thread runs 7 ms and waits 1 ms
 put 74/schedstat "2000000 2000000 2\n"
 put 74/task/75/schedstat "7000000 1000000 2\n"
 put 1/schedstat "6000000 0 2\n"
-wait $sampler
+end_chart
 
 svg=$(echo "$d"/out/*.svg)
 fail=0
@@ -58,7 +55,7 @@ graph() { # the rects of one pressure graph
 }
 expect '<![CDATA[systemd-udevd]]> [74]<tspan class="run">9.0ms, 3.0ms waiting</tspan>'
 graph CPU | grep -q 'class="psome".*height="100.000"' ||
-        { echo "not ok - CPU pressure does not fill the interval with a second's stall"; fail=1; }
+        { echo "not ok - CPU pressure does not fill the interval with 1000 s of stall"; fail=1; }
 graph IO | grep -q 'class="pfull"' ||
         { echo "not ok - IO pressure draws no full stall"; fail=1; }
 [ -z "$(graph Memory)" ] ||
