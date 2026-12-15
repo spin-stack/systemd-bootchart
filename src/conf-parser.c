@@ -182,7 +182,7 @@ static int parse_line(const char* unit,
 }
 
 /* Go through the file and parse each line */
-static int config_parse(const char *unit,
+static void config_parse(const char *unit,
                         const char *filename,
                         ConfigItemLookup lookup,
                         const void *table,
@@ -199,8 +199,8 @@ static int config_parse(const char *unit,
         f = fopen(filename, "re");
         if (!f) {
                 log_full(errno == ENOENT ? LOG_DEBUG : LOG_ERR,
-                         "Failed to open configuration file '%s': %m", filename);
-                return errno == ENOENT ? 0 : -errno;
+                         "Failed to open configuration file '%s', ignoring: %m", filename);
+                return;
         }
 
         fd_warn_permissions(filename, fileno(f));
@@ -213,16 +213,18 @@ static int config_parse(const char *unit,
                         if (feof(f))
                                 break;
 
-                        log_error_errno(errno, "Failed to read configuration file '%s': %m", filename);
-                        return -errno;
+                        log_error_errno(errno, "Failed to read configuration file '%s', ignoring: %m", filename);
+                        return;
                 }
 
                 truncate_nl(l);
 
                 if (continuation) {
                         c = strappend(continuation, l);
-                        if (!c)
-                                return log_oom();
+                        if (!c) {
+                                log_oom();
+                                return;
+                        }
 
                         continuation = mfree(continuation);
                         p = c;
@@ -243,8 +245,10 @@ static int config_parse(const char *unit,
                                 continuation = c;
                         else {
                                 continuation = strdup(l);
-                                if (!continuation)
-                                        return log_oom();
+                                if (!continuation) {
+                                        log_oom();
+                                        return;
+                                }
                         }
 
                         continue;
@@ -261,12 +265,11 @@ static int config_parse(const char *unit,
                                userdata);
                 free(c);
 
-                if (r < 0)
-                        return log_warning_errno(r, "Failed to parse file '%s': %m",
-                                                 filename);
+                if (r < 0) {
+                        log_warning_errno(r, "Failed to parse file '%s': %m", filename);
+                        return;
+                }
         }
-
-        return 0;
 }
 
 static int base_cmp(const void *a, const void *b) {
@@ -344,13 +347,13 @@ int config_parse_many(const char *conf_file,
                 return r;
 
         if (conf_file)
-                r = config_parse(NULL, conf_file, lookup, table, userdata);
+                config_parse(NULL, conf_file, lookup, table, userdata);
 
-        for (i = 0; i < n && r >= 0; i++)
-                r = config_parse(NULL, files[i], lookup, table, userdata);
+        for (i = 0; i < n; i++)
+                config_parse(NULL, files[i], lookup, table, userdata);
 
         files_free(files, n);
-        return r;
+        return 0;
 }
 
 #define DEFINE_PARSER(type, vartype, conv_func)                         \

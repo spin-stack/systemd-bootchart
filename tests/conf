@@ -4,7 +4,8 @@
 # whatever the directory, the latest name winning. Of files with the same name, only the one in
 # the first of those directories is read, and a link to /dev/null there hides the others. A
 # value that does not parse leaves the one before it, and a line that does not parse is ignored:
-# the lines and files after it are still read. A drop-in whose name starts with a dot is not read.
+# the lines and files after it are still read. So are the files after one that cannot be opened
+# or read. A drop-in whose name starts with a dot is not read.
 # The command line has the last word.
 # The chart's header names every setting the sampler ran with.
 #
@@ -115,6 +116,7 @@ short="-n 2 -f 100 -r -o $out"
 
 reset
 chart "no file" "$out" $short
+! grep -F "Failed to open" "$d/log" || { echo "not ok - $case: a missing file is an error"; fail=1; }
 expect Filter=1 PlotMemoryUsage=0 PlotEntropyGraph=0 ScaleX=100.000000 ScaleY=20.000000 \
         ControlGroup=0 PerCPU=0 Cmdline=0
 
@@ -183,6 +185,17 @@ chart "a line that does not parse is ignored, not the lines and files after it" 
 expect ScaleX=2.000000 ScaleY=3.000000 Filter=0 Cmdline=1 PerCPU=1 ControlGroup=1
 for at in "$main:7" "$main:9" $etc/10-bad.conf:2 $etc/10-bad.conf:4; do
         grep -qF "[$at]" "$d/log" || { echo "not ok - $case: no warning for $at"; cat "$d/log"; fail=1; }
+done
+
+reset
+ln -s "$main" "$main"
+ln -s "$d" $etc/05-dir-link.conf
+ln -s 10-loop.conf $etc/10-loop.conf
+put $usr/20-later.conf "[Bootchart]" "ScaleX=5"
+chart "a file that cannot be opened or read is skipped, not the files after it" "$out" $short
+expect ScaleX=5.000000
+for f in "$main" $etc/05-dir-link.conf $etc/10-loop.conf; do
+        grep -qF "'$f', ignoring" "$d/log" || { echo "not ok - $case: no error for $f"; cat "$d/log"; fail=1; }
 done
 
 reset
