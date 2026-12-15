@@ -1,0 +1,101 @@
+#! /bin/sh
+# A process the chart first reads after its first sample was born in the chart when it started in
+# the tick that sample was taken in, or later; one whose start tick ended by then ran before the
+# chart, and what it ran then is not charted. Here the sampler's clock reads 1000 s, tick 100000
+# at 100 Hz, until it has taken its first sample, and four processes listed after it hold 85 ms.
+set -e
+command -v cc >/dev/null || {
+        [ -z "$CI" ] || { echo "not ok - CI has no cc to build the clock"; exit 1; }
+        echo "SKIP: no cc"
+        exit 77
+}
+d=$(mktemp -d)
+trap 'kill $sampler 2>/dev/null || :; rm -rf "$d"' EXIT
+proc=$d/proc
+mkdir -p "$proc/1/task" "$d/out"
+
+# the boot clock held at 1000 s while $d/frozen exists, and running on from there after; by the
+# syscall, as ASan's runtime calls clock_gettime itself
+cat > "$d/clock.c" <<'C'
+#define _GNU_SOURCE
+#include <stdlib.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+int clock_gettime(clockid_t c, struct timespec *ts) {
+        static struct timespec thawed;
+        struct timespec n;
+        long long ns;
+
+        if (c != CLOCK_BOOTTIME || !getenv("FROZEN"))
+                return syscall(SYS_clock_gettime, c, ts);
+        if (access(getenv("FROZEN"), F_OK) == 0) {
+                *ts = (struct timespec) { .tv_sec = 1000 };
+                return 0;
+        }
+        syscall(SYS_clock_gettime, c, &n);
+        if (!thawed.tv_sec)
+                thawed = n;
+        ns = (n.tv_sec - thawed.tv_sec) * 1000000000LL + n.tv_nsec - thawed.tv_nsec + 10000000;
+        *ts = (struct timespec) { .tv_sec = 1000 + ns / 1000000000, .tv_nsec = ns % 1000000000 };
+        return 0;
+}
+C
+cc -shared -fPIC -o "$d/clock.so" "$d/clock.c"
+
+printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
+printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+printf "init\n" > "$proc/1/comm"
+printf "1 (init) S 0 0 0\n" > "$proc/1/stat"
+printf "1000 0 1\n" > "$proc/1/schedstat"
+
+# until the sampler holds the process's schedstat open, which it does once it has read it
+read_by_sampler() { # pid
+        i=0
+        until ls -l /proc/$sampler/fd 2>/dev/null | grep -qF -- "-> $proc/$1/schedstat"; do
+                i=$((i + 1))
+                [ $i -lt 3000 ] || { echo "not ok - the sampler never read $1"; exit 1; }
+                sleep 0.01
+        done
+}
+
+touch "$d/frozen"
+FROZEN=$d/frozen LD_PRELOAD=$d/clock.so ASAN_OPTIONS=verify_asan_link_order=0 \
+        ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
+sampler=$!
+read_by_sampler 1
+rm "$d/frozen"
+hz=$(getconf CLK_TCK)
+c=$((1000 * hz))
+for start in $((c - 2)) $((c - 1)) $c $((c + 1)); do
+        pid=$((start - c + 10))
+        mkdir -p "$d/$pid/task"
+        printf "p$start\n" > "$d/$pid/comm"
+        printf "$pid (p$start) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 $start 0 0\n" > "$d/$pid/stat"
+        printf "85000000 0 10\n" > "$d/$pid/schedstat"
+        mv "$d/$pid" "$proc/$pid"
+done
+for pid in 8 9 10 11; do
+        read_by_sampler $pid
+done
+kill -HUP $sampler
+wait $sampler
+
+python3 - "$d"/out/*.svg "$d"/out/*.json $c <<'PY'
+import json, sys
+svg = open(sys.argv[1]).read()
+ps = {p["pid"]: p for p in json.load(open(sys.argv[2]))["processes"]}
+c = int(sys.argv[3])
+bad = []
+for pid, born in ((8, False), (9, False), (10, True), (11, True)):
+    name = "p%d" % (c + pid - 10)
+    label = '<![CDATA[%s]]> [%d]<tspan class="run">85.0ms</tspan>' % (name, pid)
+    cpu = 85000000 if born else 0
+    if ps.get(pid, {}).get("cpu_ns") != cpu or (label in svg) != born:
+        bad.append("%s, started at tick %d of the chart's %d, is %s" %
+                   (name, c + pid - 10, c, ps.get(pid)))
+for b in bad:
+    print("not ok - " + b)
+sys.exit(1 if bad else 0)
+PY
