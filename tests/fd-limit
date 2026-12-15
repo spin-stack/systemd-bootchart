@@ -4,12 +4,12 @@
 # the cache leaves room for. Here 250 processes of 3 threads each run under a limit of 400
 # descriptors, which main's one per process fits and a cache of every file does not. Each is
 # charted once, under its name and its parent, which is not init, and as having run nothing while
-# the chart did: the threads whose files the cache lets go of have not exited. Under limits of
-# 300 and 128, below one per process for its schedstat and another for its Pss, which the sampler
-# keeps open, every process is still charted once (#36), with its Pss: the sampler keeps those
+# the chart did: the threads whose files the cache lets go of have not exited. Under a limit of
+# 300 with -p, below one descriptor per process for its schedstat and another for its Pss, and of
+# 128, below one per process, every process is still charted once (#36): the sampler keeps those
 # files until an open finds the limit reached, and from then on keeps one fewer for each such open
-# and reads and closes the ones beyond. So under each limit the opens that find it reached are a
-# few, not one a sample as when every sample opens what it cannot keep.
+# and reads and closes the ones beyond. So it keeps all it can, and under each limit the opens that
+# find it reached are a few, not one a sample.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -31,17 +31,22 @@ put 900/comm "manager\n"
 put 900/stat "900 (manager) S 1 0 0\n"
 put 900/cgroup "0::/init.scope\n"
 put 900/schedstat "1000 0 1\n"
-pids=$(seq 1000 1249)
-for p in $pids; do
-        mkdir -p "$proc/$p/task/$p" "$proc/$p/task/2$p" "$proc/$p/task/3$p"
-        put $p/comm "worker$p\n"
-        put $p/stat "$p (worker$p) S 900 0 0\n"
-        put $p/cgroup "0::/w.slice/w$p.service\n"
-        put $p/io "read_bytes: 0\nwrite_bytes: 0\n"
-        put $p/schedstat "1000000 0 1\n"
-        put $p/smaps_rollup "Pss:                 100 kB\n"
-        put $p/task/2$p/schedstat "7000000 0 1\n"
-        put $p/task/3$p/schedstat "3000000 0 1\n"
+worker() { # dir pid
+        mkdir -p "$1/$2/task/$2" "$1/$2/task/2$2" "$1/$2/task/3$2"
+        printf "worker$2\n" > "$1/$2/comm"
+        printf "$2 (worker$2) S 900 0 0\n" > "$1/$2/stat"
+        printf "0::/w.slice/w$2.service\n" > "$1/$2/cgroup"
+        printf "read_bytes: 0\nwrite_bytes: 0\n" > "$1/$2/io"
+        printf "1000000 0 1\n" > "$1/$2/schedstat"
+        printf "Pss:                 100 kB\n" > "$1/$2/smaps_rollup"
+        printf "7000000 0 1\n" > "$1/$2/task/2$2/schedstat"
+        printf "3000000 0 1\n" > "$1/$2/task/3$2/schedstat"
+}
+for p in $(seq 1000 1249); do
+        worker "$proc" $p
+done
+for p in $(seq 2000 2099); do
+        worker "$d/new" $p
 done
 
 trace=
@@ -54,14 +59,31 @@ fi
 
 chart() { # limit [option]
         mkdir "$d/out$1"
-        (ulimit -n $1; ASAN_OPTIONS=detect_leaks=0 exec timeout 60 $trace${trace:+$1} ./systemd-bootchart --proc "$proc" -o "$d/out$1" -r -c -F $2 -f 20 -n 25) >/dev/null
+        cp -a "$proc" "$d/proc$1"
+        (ulimit -n $1; ASAN_OPTIONS=detect_leaks=0 exec timeout 60 $trace${trace:+$1$2} ./systemd-bootchart --proc "$d/proc$1" -o "$d/out$1" -r -c -F $2 -f 20 -n 40) >/dev/null
         echo "$d"/out$1/*.json
 }
 
-python3 - "$(chart 400)" "$(chart 300 -p)" "$(chart 128 -p)" <<'PY'
+# Under 300, once the first sample has read every worker, the first 100 exit. Once the sampler has
+# begun two samples more, 100 new ones start: the room the others left is taken again.
+churn() {
+        t=$d/trace300-p i=0
+        until grep -q '"1249/smaps_rollup"' "$t" 2>/dev/null; do
+                [ $((i += 1)) -lt 1200 ] || return; sleep 0.05
+        done
+        for p in $(seq 1000 1099); do rm -rf "$d/proc300/$p"; done
+        n=$(grep -c 'openat([0-9]*, "schedstat"' "$t")
+        until [ "$(grep -c 'openat([0-9]*, "schedstat"' "$t")" -ge $((n + 2)) ]; do
+                [ $((i += 1)) -lt 1200 ] || return; sleep 0.05
+        done
+        for p in $(seq 2000 2099); do mv "$d/new/$p" "$d/proc300/$p"; done
+}
+[ -z "$trace" ] || churn &
+
+python3 - "$(chart 400)" "$(chart 300 -p)" "$(chart 128)" <<'PY'
 import collections, json, re, sys
 bad = []
-for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 100)):
+for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 0)):
     ps = json.load(open(path))["processes"]
     seen = collections.Counter(p["pid"] for p in ps)
     drawn = collections.Counter(int(p) for p in re.findall(r"\]\]> \[(\d+)\]<tspan", open(path[:-4] + "svg").read()))
@@ -78,8 +100,20 @@ for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 100)):
         print("# %d of 250 processes wrong under %s" % (len(bad), path))
         sys.exit(1)
 PY
+wait
+# The needed files are a schedstat for each of the 250 workers alive, and with -p a smaps_rollup
+# more. The sampler keeps all it can, but for its own few descriptors (proc, vmstat, the pressure
+# files, and what it reads and closes): the last sample opens again only the ones beyond.
 for t in "$d"/trace*; do
         [ -e "$t" ] || continue
+        run=${t#$d/trace} limit=${t#$d/trace}; limit=${limit%-?}
+        needed=250; [ "$run" != 300-p ] || needed=500
+        room=$((limit - 32)); [ $room -le $needed ] || room=$needed
         n=$(grep -c EMFILE "$t") || :
-        [ "$n" -lt 25 ] || { echo "not ok - $n opens found the limit reached in 25 samples under ${t#$d/trace}"; exit 1; }
+        [ "$n" -lt 40 ] || { echo "not ok - $n opens found the limit reached in 40 samples under $run"; exit 1; }
+        again=$(awk '/openat\([0-9]+, "schedstat"/ { n = 0 }
+                /openat\([0-9]+, "[12][0-9][0-9][0-9]\/(schedstat|smaps_rollup)", .*\) = [0-9]/ { n++ } END { print n }' "$t")
+        echo "# under $run, the last sample opens $again needed files again, $n opens found the limit reached"
+        [ "$again" -le $((needed - room)) ] ||
+                { echo "not ok - under $run, the last sample opens $again needed files again, not $((needed - room))"; exit 1; }
 done
