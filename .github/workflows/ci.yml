@@ -38,6 +38,9 @@ jobs:
 
     - name: Install dependencies
       run: |
+        # the runner's packages.microsoft.com source answers some runners 403, which fails the
+        # update; nothing installed here comes from it
+        grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f
         sudo apt-get update
         sudo apt-get install autoconf automake libtool pkg-config gcc llvm clang strace
         # tests/conf writes bootchart.conf where the binary reads it, in a mount namespace
