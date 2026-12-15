@@ -2,7 +2,7 @@
 # With -p, the memory graph draws the processes that hold 2 MB or less as one grey block of what
 # they hold together, the first process among them (#73). Each process drawn on its own above it
 # is labelled at the middle of its block where it starts to be drawn on its own: at the first
-# sample, or when it grows.
+# sample, when it grows, or when it appears after every process before it has gone.
 set -e
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
@@ -32,7 +32,7 @@ process 2 small 1 800
 process 3 big 1 50000
 process 4 mid 1 30000
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -f 10 -n 20 >/dev/null &
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -f 10 -n 30 >/dev/null &
 t=$!
 # the graph starts at the second sample: pid 5 holds nothing, and once a later sample has seen it,
 # that sample, the first drawn or after it, has read pid 2 as small
@@ -40,6 +40,12 @@ sampled 4
 process 5 empty 1 0
 sampled 5
 printf "Pss: 40000 kB\n" 1<> "$proc/2/smaps_rollup"
+# a sample that lists pid 6 has read pid 2 grown; then all go, and pid 7 is the only one sampled
+process 6 sync 1 0
+sampled 6
+rm -rf "$proc/1" "$proc/2" "$proc/3" "$proc/4" "$proc/5" "$proc/6"
+process 7 late 1 20000
+sampled 7
 wait $t
 
 python3 - "$d"/out/*.svg <<'PY'
@@ -51,11 +57,11 @@ middles = [float(y) + float(h) / 2 for _, y, h in rects]
 # big's 50000 kB is the tallest block: it gives the scale
 per_kb = max(float(h) for _, _, h in rects) / 50000
 grey = [float(h) / per_kb for fill, _, h in rects if fill == "rgb(64,64,64)"]
-if abs(grey[0] - 1300) > 1 or abs(grey[-1] - 500) > 1:
+if abs(grey[0] - 1300) > 1 or not any(abs(g - 500) <= 1 for g in grey):
     sys.exit("not ok - the grey block holds %s kB, not 1300 kB then 500 kB" % grey)
 labels = re.findall(r'<text x="[^"]+" y="([^"]+)"><!\[CDATA\[(.*?)\]\]>', graph)
-if sorted(name for _, name in labels) != ["big", "mid", "small"]:
-    sys.exit("not ok - labels %s, not big, mid and small" % labels)
+if sorted(name for _, name in labels) != ["big", "late", "mid", "small"]:
+    sys.exit("not ok - labels %s, not big, late, mid and small" % labels)
 off = [(name, y) for y, name in labels if all(abs(float(y) - m) > 0.002 for m in middles)]
 if off:
     sys.exit("not ok - labels %s not at the middle of a block (%s)" % (off, sorted(middles)))
