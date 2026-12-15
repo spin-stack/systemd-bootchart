@@ -332,11 +332,43 @@ static char* xml_comment_encode(const char* name) {
         return enc_name;
 }
 
+/* a process holding this little at an instant (2 MB at the default scale) is not drawn on its own:
+ * it is in the grey block with the other small ones */
+static bool pss_is_small(int pss) {
+        return pss <= 100 * arg_scale_y;
+}
+
+/* the first sample taken at one instant, which leads to the others taken then through cross, or
+ * NULL when no process was sampled then */
+static struct ps_sched_struct *first_sample_at(struct ps_struct *ps_first,
+                                               struct list_sample_data *at) {
+        struct ps_struct *ps;
+        struct ps_sched_struct *s;
+
+        for (ps = ps_first->next_ps; ps; ps = ps->next_ps)
+                for (s = ps->first->next; s; s = s->next)
+                        if (s->sampledata == at)
+                                return s;
+        return NULL;
+}
+
+/* what the processes too small to draw on their own held at one instant, drawn as one block */
+static int small_pss_at(struct ps_struct *ps_first, struct list_sample_data *at) {
+        struct ps_sched_struct *s;
+        int pss = 0;
+
+        for (s = first_sample_at(ps_first, at); s; s = s->cross)
+                if (pss_is_small(s->pss))
+                        pss += s->pss;
+        return pss;
+}
+
 static void svg_pss_graph(FILE *of,
                           struct list_sample_data *head,
                           struct ps_struct *ps_first,
                           double graph_start) {
         struct ps_struct *ps;
+        struct ps_sched_struct *s_at;
         int i;
         struct list_sample_data *sampledata_last;
 
@@ -369,36 +401,11 @@ static void svg_pss_graph(FILE *of,
         i = 1;
         prev_sampledata = head;
         LIST_FOREACH_BEFORE(link, sampledata, head) {
-                int bottom;
+                int bottom = 0;
                 int top;
-                struct ps_sched_struct *cross_place;
-
-                bottom = 0;
-                top = 0;
 
                 /* put all the small pss blocks into the bottom */
-                ps = ps_first;
-                while (ps->next_ps) {
-                        ps = ps->next_ps;
-                        ps->sample = ps->first;
-                        while (ps->sample->next) {
-                                ps->sample = ps->sample->next;
-                                if (ps->sample->sampledata == sampledata)
-                                        break;
-                        }
-                        if (ps->sample->sampledata == sampledata) {
-                                if (ps->sample->pss <= (100 * arg_scale_y))
-                                        top += ps->sample->pss;
-                                break;
-                        }
-                }
-                while (ps->sample->cross) {
-                        cross_place = ps->sample->cross;
-                        ps = ps->sample->cross->ps_new;
-                        ps->sample = cross_place;
-                        if (ps->sample->pss <= (100 * arg_scale_y))
-                                top += ps->sample->pss;
-                }
+                top = small_pss_at(ps_first, sampledata);
 
                 fprintf(of, "    <rect class=\"clrw\" style=\"fill: %s\" x=\"%.03f\" y=\"%.03f\" width=\"%.03f\" height=\"%.03f\" />\n",
                         "rgb(64,64,64)",
@@ -409,44 +416,17 @@ static void svg_pss_graph(FILE *of,
                 bottom = top;
 
                 /* now plot the ones that are of significant size */
-                ps = ps_first;
-                while (ps->next_ps) {
-                        ps = ps->next_ps;
-                        ps->sample = ps->first;
-                        while (ps->sample->next) {
-                                ps->sample = ps->sample->next;
-                                if (ps->sample->sampledata == sampledata)
-                                        break;
-                        }
-                        /* don't draw anything smaller than 2mb */
-                        if (ps->sample->sampledata != sampledata)
+                for (s_at = first_sample_at(ps_first, sampledata); s_at; s_at = s_at->cross) {
+                        if (pss_is_small(s_at->pss))
                                 continue;
-                        if (ps->sample->pss > (100 * arg_scale_y)) {
-                                top = bottom + ps->sample->pss;
-                                fprintf(of, "    <rect class=\"clrw\" style=\"fill: %s\" x=\"%.03f\" y=\"%.03f\" width=\"%.03f\" height=\"%.03f\" />\n",
-                                        colorwheel[ps->pid % 12],
-                                        time_to_graph(prev_sampledata->sampletime - graph_start),
-                                        kb_to_graph(1000000.0 - top),
-                                        time_to_graph(sampledata->sampletime - prev_sampledata->sampletime),
-                                        kb_to_graph(top - bottom));
-                                bottom = top;
-                        }
-                        break;
-                }
-
-                while ((cross_place = ps->sample->cross)) {
-                        ps = ps->sample->cross->ps_new;
-                        ps->sample = cross_place;
-                        if (ps->sample->pss > (100 * arg_scale_y)) {
-                                top = bottom + ps->sample->pss;
-                                fprintf(of, "    <rect class=\"clrw\" style=\"fill: %s\" x=\"%.03f\" y=\"%.03f\" width=\"%.03f\" height=\"%.03f\" />\n",
-                                        colorwheel[ps->pid % 12],
-                                        time_to_graph(prev_sampledata->sampletime - graph_start),
-                                        kb_to_graph(1000000.0 - top),
-                                        time_to_graph(sampledata->sampletime - prev_sampledata->sampletime),
-                                        kb_to_graph(top - bottom));
-                                bottom = top;
-                        }
+                        top = bottom + s_at->pss;
+                        fprintf(of, "    <rect class=\"clrw\" style=\"fill: %s\" x=\"%.03f\" y=\"%.03f\" width=\"%.03f\" height=\"%.03f\" />\n",
+                                colorwheel[s_at->ps_new->pid % 12],
+                                time_to_graph(prev_sampledata->sampletime - graph_start),
+                                kb_to_graph(1000000.0 - top),
+                                time_to_graph(sampledata->sampletime - prev_sampledata->sampletime),
+                                kb_to_graph(top - bottom));
+                        bottom = top;
                 }
 
                 prev_sampledata = sampledata;
@@ -457,79 +437,24 @@ static void svg_pss_graph(FILE *of,
         i = 1;
         LIST_FOREACH_BEFORE(link, sampledata, head) {
                 int bottom;
-                int top = 0;
-                struct ps_sched_struct *prev_sample;
-                struct ps_sched_struct *cross_place;
+                int top;
 
                 /* put all the small pss blocks into the bottom */
-                ps = ps_first->next_ps;
-                while (ps->next_ps) {
-                        ps = ps->next_ps;
-
-                        ps->sample = ps->first;
-                        while (ps->sample->next) {
-                                ps->sample = ps->sample->next;
-                                if (ps->sample->sampledata == sampledata)
-                                        break;
-                        }
-
-                        if (ps->sample->sampledata == sampledata) {
-                                if (ps->sample->pss <= (100 * arg_scale_y))
-                                        top += ps->sample->pss;
-
-                                break;
-                        }
-                }
-
-                while ((cross_place = ps->sample->cross)) {
-                        ps = ps->sample->cross->ps_new;
-                        ps->sample = cross_place;
-                        if (ps->sample->pss <= (100 * arg_scale_y))
-                                top += ps->sample->pss;
-                }
+                top = small_pss_at(ps_first, sampledata);
                 bottom = top;
 
                 /* now plot the ones that are of significant size */
-                ps = ps_first;
-                while (ps->next_ps) {
-                        prev_sample = ps->sample;
-                        ps = ps->next_ps;
-                        ps->sample = ps->first;
-                        while (ps->sample->next) {
-                                prev_sample = ps->sample;
-                                ps->sample = ps->sample->next;
-                                if (ps->sample->sampledata == sampledata)
-                                        break;
-                        }
-                        /* don't draw anything smaller than 2mb */
-                        if (ps->sample->sampledata == sampledata) {
-                                if (ps->sample->pss > (100 * arg_scale_y)) {
-                                        top = bottom + ps->sample->pss;
-                                        /* draw a label with the process / PID */
-                                        if ((i == 1) || (prev_sample->pss <= (100 * arg_scale_y)))
-                                                fprintf(of, "  <text x=\"%.03f\" y=\"%.03f\"><![CDATA[%s]]> [%i]</text>\n",
-                                                        time_to_graph(sampledata->sampletime - graph_start),
-                                                        kb_to_graph(1000000.0 - bottom - ((top -  bottom) / 2)),
-                                                        ps->name, ps->pid);
-                                        bottom = top;
-                                }
-                                break;
-                        }
-                }
-                while ((cross_place = ps->sample->cross)) {
-                        ps = ps->sample->cross->ps_new;
-                        ps->sample = cross_place;
-                        prev_sample = ps->sample->prev;
-                        if (ps->sample->pss > (100 * arg_scale_y)) {
-                                top = bottom + ps->sample->pss;
-                                /* draw a label with the process / PID */
-                                if ((i == 1) || (prev_sample->pss <= (100 * arg_scale_y)))
-                                        fprintf(of, "  <text x=\"%.03f\" y=\"%.03f\"><![CDATA[%s]]> [%i]</text>\n",
-                                                time_to_graph(sampledata->sampletime - graph_start),
-                                                kb_to_graph(1000000.0 - bottom - ((top -  bottom) / 2)),
-                                                ps->name, ps->pid);
-                                bottom = top;
-                        }
+                for (s_at = first_sample_at(ps_first, sampledata); s_at; s_at = s_at->cross) {
+                        if (pss_is_small(s_at->pss))
+                                continue;
+                        top = bottom + s_at->pss;
+                        /* draw a label with the process / PID */
+                        if ((i == 1) || pss_is_small(s_at->prev->pss))
+                                fprintf(of, "  <text x=\"%.03f\" y=\"%.03f\"><![CDATA[%s]]> [%i]</text>\n",
+                                        time_to_graph(sampledata->sampletime - graph_start),
+                                        kb_to_graph(1000000.0 - bottom - ((top -  bottom) / 2)),
+                                        s_at->ps_new->name, s_at->ps_new->pid);
+                        bottom = top;
                 }
 
                 i++;
@@ -1116,6 +1041,8 @@ static void svg_ps_bars(FILE *of,
                 if (ps->pid == pid)
                         break;
         }
+        if (ps == ps_first)
+                return;
 
         /* need to know last node first */
         ps->sample = ps->first;
