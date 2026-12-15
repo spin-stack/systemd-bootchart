@@ -39,7 +39,8 @@ put 3/comm "loader\n"
 put 3/stat "3 (loader) S 1 0 0\n"
 put 3/cgroup "0::/\n"
 put 3/io "read_bytes: 0\nwrite_bytes: 0\n"
-# processes listed whose stat cannot be read yet: an early one, started a tick after boot
+# processes listed whose stat cannot be read yet: an early one, started a tick before the sampler,
+# so that its start counts more ticks than the chart's start counts seconds
 mkdir -p "$proc/5/task" "$d/4/task"
 put 5/comm "early\n"
 put 5/cgroup "0::/\n"
@@ -60,6 +61,7 @@ read_by_sampler() { # pid
         done
 }
 
+early=$(awk -v hz=$hz '{ printf "%d", $1 * hz - 1 }' /proc/uptime)
 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 3000 &
 sampler=$!
 read_by_sampler 1
@@ -80,7 +82,7 @@ put 1/schedstat "86000000 42000000 11\n"
 rm -r "$proc/2/task/3"
 sleep 0.05
 printf "7000000 0 2\n" 1<> "$proc/3/schedstat"
-stat 5 early 1
+stat 5 early $early
 read_by_sampler 5
 stat 4 late $start
 read_by_sampler 4
