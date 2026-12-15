@@ -50,17 +50,19 @@ process 70 1 before 145000000 70000000 51000000 0
 process 90 1 busy 1600000000 1000000000 0 0
 step
 # born, reader and waiter start while the chart runs. Their first interval is the nominal 100 ms.
-# born runs 11 ms of it and writes 2 MB; waiter runs 2 ms and waits 11 ms, just over a tenth;
-# reader runs 9 ms, waits 5 ms and reads 1 MB, each just under a tenth: an io strip, no bars
-process 80 1 born 11000000 0 0 2000000
-process 85 1 reader 9000000 5000000 1000000 0
-process 95 1 waiter 2000000 11000000 0 0
+# born runs 10.3 ms of it and writes 2 MB; waiter runs 2 ms and waits 10.3 ms, just over a tenth;
+# reader runs 9.7 ms, waits 9.7 ms and reads 1 MB, each just under a tenth: an io strip, no bars
+process 80 1 born 10300000 0 0 2000000
+process 85 1 reader 9700000 9700000 1000000 0
+process 95 1 waiter 2000000 10300000 0 0
 step
 # the interval before the next sample lasts as long as this one is held, five nominal ones: before
-# runs 100 ms, waits 100 ms and reads 1 MB in it, each a fifth of it as measured
+# runs 100 ms, waits 100 ms and reads 1 MB in it, each a fifth of it as measured, and reader runs and
+# waits 20 ms more, a twenty-fifth of it as measured but a fifth of a nominal one: still no bars
 sleep 0.5
 step
 process 70 1 before 245000000 170000000 52000000 0
+process 85 1 reader 29700000 29700000 1000000 0
 step
 # systemd runs 60 ms in the chart's last interval: a HUP while a sample waits ends the chart with it
 process 1 0 systemd 121000000 0 0 0
