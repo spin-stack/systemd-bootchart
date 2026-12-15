@@ -89,6 +89,7 @@ EXTRA_DIST = \
 	tests/growth \
 	tests/tables \
 	tests/reused-pid \
+	tests/chart-start \
 	tests/schedstat \
 	.github/growth
 
@@ -215,6 +216,7 @@ TESTS = \
 	tests/growth \
 	tests/tables \
 	tests/reused-pid \
+	tests/chart-start \
 	tests/schedstat
 
 substitutions = \
