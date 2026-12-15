@@ -1285,6 +1285,8 @@ static void svg_top_ten_io(FILE *of, struct ps_struct *ps_first) {
                 top_put(&top, ps, (double) ps_read_bytes(ps) + ps_write_bytes(ps));
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top disk I/O:</text>\n");
+        if (!io_counted())
+                fprintf(of, "<text class=\"t3\" x=\"20\" y=\"20\">unknown: no /proc/PID/io could be read</text>\n");
         for (n = 0; top_row(of, &top, n); n++) {
                 p = top.item[n];
                 svg_io_amounts(of, "", ps_read_bytes(p), ps_write_bytes(p));
