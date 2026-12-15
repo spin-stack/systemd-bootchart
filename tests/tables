@@ -33,8 +33,8 @@ for i in $(seq 1 13); do
         process $((100 + i)) p$i $unit 0 0 0 0
 done
 process 200 idle idle.service 0 0 0 0
-# and a helper of u9.service's that does nothing, and one of u8.service's that runs 1 ns
-process 201 helper u9.service 0 0 0 0
+# and a helper of u9.service's that ran, waited and did io before the chart and does nothing in it, and one of u8.service's that runs 1 ns
+process 201 helper u9.service 10000000 6000000 7000000 0 5000000
 process 202 tiny u8.service 0 0 0 0
 # and one of u7.service's that waits 1 ms for a CPU and never gets one
 process 203 queued u7.service 0 0 0 0
