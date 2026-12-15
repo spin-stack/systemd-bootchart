@@ -1,18 +1,14 @@
 #! /bin/sh
-# With -p, the memory graph draws the processes that hold 100 kB per unit of -y or less (1 MB at
-# -y 10, 1 MB included) as one grey block of what they hold together, the first process among them
-# (#73). Each process drawn on its own above it has a colour of its own, the same at every instant
-# whichever process is listed before it, and is labelled at the middle of its block where it starts
-# to be drawn on its own: at the first sample, when it grows, or when it appears after every process
-# before it has gone, even beside one whose schedstat could not be read. An instant at which no
-# process was sampled draws no block.
+# With -p, the memory graph draws the processes that hold 100 kB per unit of -y or less (2000 kB
+# at -y 20, 750.5 kB at -y 7.505, the limit included) as one grey block of what they hold together,
+# the first process among them (#73). Each process drawn on its own above it has a colour of its
+# own, the same at every instant whichever process is listed before it, and is labelled at the
+# middle of its block where it starts to be drawn on its own: at the first sample, when it grows, or
+# when it appears after every process before it has gone, even beside one whose schedstat could not
+# be read. An instant at which no process was sampled draws no block.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc" "$d/out"
-printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
-printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+top=$(mktemp -d)
+trap 'rm -rf "$top"' EXIT
 process() { # pid comm ppid pss-kb [nosched]: built aside, then moved in whole
         p=$d/$1
         mkdir -p "$p/task"
@@ -39,13 +35,22 @@ unlisted() { # and closes a process's files in the first sample that does not li
                 sleep 0.01
         done
 }
-process 1 init 0 500
-process 2 small 1 800
+# -y, then the kB of init and small, of edge at the limit and of sync 1 kB over it
+for run in "20 500 800 2000 2001" "7.505 200 300 750 751"; do
+set -- $run
+y=$1 init=$2 small=$3 edge=$4 sync=$5
+d=$top/$y
+proc=$d/proc
+mkdir -p "$proc" "$d/out"
+printf "pgpgin 0\npgpgout 0\n" > "$proc/vmstat"
+printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 0 0 0\n" > "$proc/schedstat"
+process 1 init 0 $init
+process 2 small 1 $small
 process 3 big 1 50000
 process 4 mid 1 30000
-process 5 edge 1 1000
+process 5 edge 1 $edge
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -y 10 -f 10 -n 30 >/dev/null &
+timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -p -y $y -f 10 -n 30 >/dev/null &
 t=$!
 # the graph starts at the second sample: pid 6 holds nothing, and once a later sample has seen it,
 # that sample, the first drawn or after it, has read pid 2 as small
@@ -54,7 +59,7 @@ process 6 empty 1 0
 sampled 6
 printf "Pss: 40000 kB\n" 1<> "$proc/2/smaps_rollup"
 # a sample that lists pid 7, 1 kB over the grey block's most, has read pid 2 grown
-process 7 sync 1 1001
+process 7 sync 1 $sync
 sampled 7
 # pid 3 goes, and a sample lists pid 4 after pid 2; then all go, and a sample lists none
 rm -rf "$proc/3"
@@ -71,9 +76,10 @@ kill -CONT $s
 sampled 9
 wait $t
 
-python3 - "$d"/out/*.svg <<'PY'
+python3 - "$d"/out/*.svg $init $small $edge $sync <<'PY' || { echo "not ok - at -y $y"; exit 1; }
 import re, sys
 svg = open(sys.argv[1]).read()
+init, small, edge, sync = map(int, sys.argv[2:])
 graph = svg[svg.index('Memory allocation - Pss'):svg.index('PSS map')]
 rects = re.findall(r'<rect class="clrw" style="fill: ([^"]+)" x="([^"]+)" y="([^"]+)" width="[^"]+" height="([^"]+)"', graph)
 middles = [float(y) + float(h) / 2 for _, _, y, h in rects]
@@ -81,13 +87,13 @@ middles = [float(y) + float(h) / 2 for _, _, y, h in rects]
 per_kb = max(float(h) for _, _, _, h in rects) / 50000
 GREY = "rgb(64,64,64)"
 grey = [float(h) / per_kb for fill, _, _, h in rects if fill == GREY]
-if abs(grey[0] - 2300) > 1 or not any(abs(g - 1500) <= 1 for g in grey):
-    sys.exit("not ok - the grey block holds %s kB, not 2300 kB then 1500 kB" % grey)
+if abs(grey[0] - (init + small + edge)) > 1 or not any(abs(g - (init + edge)) <= 1 for g in grey):
+    sys.exit("not ok - the grey block holds %s kB, not %d kB then %d kB" % (grey, init + small + edge, init + edge))
 fills = {}
 for fill, _, _, h in rects:
     if fill != GREY:
         fills.setdefault(round(float(h) / per_kb), set()).add(fill)
-if sorted(fills) != [1001, 20000, 30000, 40000, 50000] or len(set.union(*fills.values())) != 5 \
+if sorted(fills) != [sync, 20000, 30000, 40000, 50000] or len(set.union(*fills.values())) != 5 \
         or any(len(f) != 1 for f in fills.values()):
     sys.exit("not ok - blocks by kB and fill %s, not sync, late, mid, small grown and big, one fill each" % fills)
 counts = {}
@@ -114,3 +120,4 @@ off = [(name, y) for y, name in labels if all(abs(float(y) - m) > 0.002 for m in
 if off:
     sys.exit("not ok - labels %s not at the middle of a block (%s)" % (off, sorted(middles)))
 PY
+done
