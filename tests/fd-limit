@@ -31,10 +31,12 @@ put 900/comm "manager\n"
 put 900/stat "900 (manager) S 1 0 0\n"
 put 900/cgroup "0::/init.scope\n"
 put 900/schedstat "1000 0 1\n"
+# a stat to the start time, field 22, which is 1 tick after boot
+zeros="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
 worker() { # dir pid
         mkdir -p "$1/$2/task/$2" "$1/$2/task/2$2" "$1/$2/task/3$2"
         printf "worker$2\n" > "$1/$2/comm"
-        printf "$2 (worker$2) S 900 0 0\n" > "$1/$2/stat"
+        printf "$2 (worker$2) S 900 $zeros 1\n" > "$1/$2/stat"
         printf "0::/w.slice/w$2.service\n" > "$1/$2/cgroup"
         printf "read_bytes: 0\nwrite_bytes: 0\n" > "$1/$2/io"
         printf "1000000 0 1\n" > "$1/$2/schedstat"
@@ -48,6 +50,9 @@ done
 for p in $(seq 2000 2099); do
         worker "$d/new" $p
 done
+worker "$d/reused" 1249
+printf "newcomer\n" > "$d/reused/1249/comm"
+printf "1249 (newcomer) S 900 $zeros 999999999999\n" > "$d/reused/1249/stat"
 
 trace=
 if command -v strace >/dev/null; then
@@ -78,9 +83,24 @@ churn() {
         done
         for p in $(seq 2000 2099); do mv "$d/new/$p" "$d/proc300/$p"; done
 }
-[ -z "$trace" ] || churn &
 
-python3 - "$(chart 400)" "$(chart 300 -p)" "$(chart 128)" <<'PY'
+# Under 128, worker 1249 is past the room: its schedstat is read and closed each sample, with no
+# descriptor kept to fail when the worker is gone. Once two samples have read it, its pid is a
+# newcomer's, started after the chart did, swapped in while the sampler is stopped so that it never
+# sees the pid unlisted. The chart shows both (#46).
+reuse() {
+        t=$d/trace128 i=0
+        until [ "$(grep -c '"1249/schedstat", .*) = [0-9]' "$t" 2>/dev/null)" -ge 2 ] 2>/dev/null; do
+                [ $((i += 1)) -lt 1200 ] || return; sleep 0.05
+        done
+        pkill -STOP -f "proc128 "
+        rm -rf "$d/proc128/1249"
+        mv "$d/reused/1249" "$d/proc128/1249"
+        pkill -CONT -f "proc128 "
+}
+[ -z "$trace" ] || { churn & reuse & }
+
+python3 - "$(chart 400)" "$(chart 300 -p)" "$(chart 128)" "$trace" <<'PY'
 import collections, json, re, sys
 bad = []
 for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 0)):
@@ -89,6 +109,10 @@ for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 0)):
     drawn = collections.Counter(int(p) for p in re.findall(r"\]\]> \[(\d+)\]<tspan", open(path[:-4] + "svg").read()))
     for pid in range(1000, 1250):
         rows = [p for p in ps if p["pid"] == pid]
+        if pid == 1249 and path == sys.argv[3] and sys.argv[4]:
+            if sorted((p["name"], drawn[pid]) for p in rows) != [("newcomer", 2), ("worker1249", 2)]:
+                bad.append("1249 and the newcomer that took its pid: %r, drawn %d" % (rows, drawn[pid]))
+            continue
         if seen[pid] != 1 or drawn[pid] != 1:
             bad.append("%d charted %d times, drawn %d" % (pid, seen[pid], drawn[pid]))
         elif (rows[0]["ppid"], rows[0]["name"], rows[0]["cpu_ns"], rows[0]["pss_max_kb"]) != \

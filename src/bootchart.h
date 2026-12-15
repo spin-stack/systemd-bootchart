@@ -128,6 +128,9 @@ struct ps_struct {
         /* it started after the first sample that saw any process */
         bool born_in_chart;
 
+        /* its start, in clock ticks since boot, when its stat says */
+        unsigned long long start;
+
         /* largest PSS size found */
         int pss_max;
 

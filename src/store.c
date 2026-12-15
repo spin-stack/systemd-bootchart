@@ -258,6 +258,27 @@ static ssize_t pid_read(int procfd, int pid, const char *name, char *buf, size_t
         return n;
 }
 
+/* The process's parent and its start, in clock ticks since boot, from its stat, after the comm in
+ * parentheses, which can hold spaces and parentheses of its own, so after the last ')'. Returns
+ * how many it read: a --proc fixture's stat may end before the start. */
+static int pid_read_stat(int procfd, int pid, int *ppid, unsigned long long *start) {
+        char buf[1024], *m;
+
+        if (pid_read(procfd, pid, "stat", buf, sizeof(buf)) <= 0)
+                return 0;
+        m = strrchr(buf, ')');
+        return m ? sscanf(m + 1, " %*c %i %*s %*s %*s %*s %*s %*s %*s %*s %*s"
+                          " %*s %*s %*s %*s %*s %*s %*s %*s %llu", ppid, start) : 0;
+}
+
+/* The process listed under the record's pid started when the record's did. */
+static bool pid_same_start(int procfd, struct ps_struct *ps) {
+        unsigned long long start;
+        int ppid;
+
+        return pid_read_stat(procfd, ps->pid, &ppid, &start) < 2 || start == ps->start;
+}
+
 /* The process's cgroup: systemd's own "name=systemd" hierarchy's path on a v1 or hybrid
  * hierarchy, and otherwise the cgroup v2 path, from the "0::" line of /proc/PID/cgroup.
  * Until systemd mounts its hierarchy the kernel lists neither line, and every process is still
@@ -756,17 +777,10 @@ schedstat_next:
                 /* end of our LL? then append a new record, once its stat says its parent */
                 if (ps->pid != pid) {
                         struct ps_struct *parent, **ps_next;
-                        unsigned long long start;
+                        unsigned long long start = 0;
                         int k;
 
-                        /* ppid and starttime, after the comm in parentheses, which can hold
-                         * spaces and parentheses of its own, so after the last ')' */
-                        if (pid_read(procfd, pid, "stat", buf, sizeof(buf)) <= 0)
-                                continue;
-
-                        m = strrchr(buf, ')');
-                        k = m ? sscanf(m + 1, " %*c %i %*s %*s %*s %*s %*s %*s %*s %*s %*s"
-                                       " %*s %*s %*s %*s %*s %*s %*s %*s %llu", &p, &start) : 0;
+                        k = pid_read_stat(procfd, pid, &p, &start);
                         if (k < 1)
                                 continue;
 
@@ -791,6 +805,7 @@ schedstat_next:
                          * is taken by when it was first read. */
                         ps->born_in_chart = chart_start > 0 &&
                                 !(k == 2 && start + 1 <= chart_start * sysconf(_SC_CLK_TCK));
+                        ps->start = start;
                         ps->schedstat = ps->comm = ps->io = ps->cgroup_fd = -1;
 
                         ps->sample = new0(struct ps_sched_struct, 1);
@@ -865,9 +880,11 @@ schedstat_next:
                 }
 
                 s = pread(schedstat, buf, sizeof(buf) - 1, 0);
-                if (s < 0 && errno == ESRCH) {
+                if ((s < 0 && errno == ESRCH) || (schedstat_once >= 0 && !pid_same_start(procfd, ps))) {
                         /* the process this was opened for is gone, and the pid listed is another's:
-                         * this record ends, and the next sample starts the new process's own */
+                         * a kept schedstat fails with ESRCH, and the stat of one read and closed
+                         * says another start. This record ends, and the next sample starts the
+                         * new process's own */
                         ps->still_running = false;
                         continue;
                 }
