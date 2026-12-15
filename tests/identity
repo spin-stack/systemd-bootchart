@@ -46,6 +46,12 @@ process 77 1 long "0::/system.slice/run.service\n" 2000000
 put 77/cmdline "/bin/long\0$long\0"
 process 78 1 one "0::/system.slice/run.service\n" 2000000
 put 78/cmdline "x"
+# a command line that cannot be read, which keeps the comm, and one that starts with a NUL
+process 79 1 unread "0::/system.slice/run.service\n" 2000000
+rm "$proc/79/cmdline"
+mkdir "$proc/79/cmdline"
+process 80 1 nul "0::/system.slice/run.service\n" 2000000
+put 80/cmdline "\0abc\0"
 
 timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -c -C -f 100 -n 50 &
 sampler=$!
@@ -70,7 +76,7 @@ put 72/schedstat "3000000 0 2\n"
 put 74/schedstat "3000000 0 2\n"
 put 75/schedstat "3000000 0 2\n"
 put 76/schedstat "3000000 0 2\n"
-for pid in 77 78; do printf "3000000 0 2\n" 1<> "$proc/$pid/schedstat"; done
+for pid in 77 78 79 80; do printf "3000000 0 2\n" 1<> "$proc/$pid/schedstat"; done
 rm -r "$proc/73"
 wait $sampler
 
@@ -94,12 +100,16 @@ expect '<![CDATA[/bin/sh -c sleep 1 ]]> [76]<tspan'
 long="/bin/long $(printf %.245s "$long")"
 expect "<![CDATA[$long]]> [77]<tspan"
 expect '<![CDATA[x]]> [78]<tspan'
+expect '<![CDATA[unread]]> [79]<tspan'
+expect '<![CDATA[ abc ]]> [80]<tspan'
 json() {
         grep -qF -- "\"pid\": $1, \"ppid\": 1, \"name\": \"$2\"," "$d"/out/*.json ||
                 { echo "not ok - the JSON does not name $1 $2"; fail=1; }
 }
 json 77 "$long"
 json 78 x
+json 79 unread
+json 80 " abc "
 if grep -qE '\[CDATA\[\]\]>|\(null\)| \[0\]' "$svg"; then
         echo "not ok - a process has no name, or the tables list one as [0]"
         fail=1
