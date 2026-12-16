@@ -94,11 +94,21 @@ chart() { # case out args...: the settings the chart's header names
         shift 2
         rm -rf "$out"
         mkdir -p "$out"
-        if ! timeout 30 ./systemd-bootchart --proc "$proc" "$@" > "$d/log" 2>&1; then
+        mv "$proc/schedstat" "$d/schedstat"
+        mkfifo "$proc/schedstat"
+        timeout 30 ./systemd-bootchart --proc "$proc" "$@" > "$d/log" 2>&1 &
+        sampler=$!
+        # The chart is its first sample, which waits at /proc/schedstat for the HUP that ends it.
+        # At 0.01 Hz no sample is late, so none is scrapped from Samples=.
+        timeout 30 sh -c 'exec 3> "$1"; kill -HUP $2; cat "$3" >&3' - "$proc/schedstat" $sampler \
+                "$d/schedstat" || { echo "not ok - $case: no sample opened /proc/schedstat"; fail=1; }
+        if ! wait $sampler; then
                 echo "not ok - $case: the sampler failed"
                 cat "$d/log"
                 fail=1
         fi
+        rm "$proc/schedstat"
+        mv "$d/schedstat" "$proc/schedstat"
         settings=$(sed -n 's/^<!-- \([A-Za-z]*=[^ ]*\) -->$/\1/p' "$out"/*.svg 2>/dev/null)
 }
 
@@ -112,7 +122,7 @@ expect() { # setting=value...
 }
 
 out=$d/out
-short="-n 2 -f 100 -r -o $out"
+short="-r -o $out"
 
 reset
 chart "no file" "$out" $short
@@ -124,19 +134,19 @@ reset
 put "$main" \
         "# a comment" "; another" "" \
         "[Bootchart]" \
-        "Samples=3" "Frequency = 50" "Relative=yes" "Filter=no" "Output=$out" \
+        "Samples=3" "Frequency = 0.01" "Relative=yes" "Filter=no" "Output=$out" \
         "Init=//sbin//my-init/" "PlotMemoryUsage=yes" "PlotEntropyGraph=yes" "ScaleX=3.5" \
         "ScaleY=7" "ControlGroup=yes" "PerCPU=yes" "Cmdline=yes" \
         "Colour=red" \
         "[Other]" "ScaleX=9"
 chart "every key from bootchart.conf" "$out"
-expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 "Output=$out" Init=/sbin/my-init \
+expect Samples=3 Frequency=0.010000 Relative=1 Filter=0 "Output=$out" Init=/sbin/my-init \
         PlotMemoryUsage=1 PlotEntropyGraph=1 ScaleX=3.500000 ScaleY=7.000000 ControlGroup=1 \
         PerCPU=1 Cmdline=1
 
 reset
 # Neither the directories' order nor its reverse is the names' order.
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" "ScaleX=7" "ScaleY=7"
+put "$main" "[Bootchart]" "Samples=3" "Frequency=0.01" "Relative=yes" "Output=$out" "ScaleX=7" "ScaleY=7"
 put $etc/10-admin.conf "[Bootchart]" "ScaleX=1"
 put $usr/40-vendor.conf "[Bootchart]" "ScaleX=4"
 put $usr/15-early.conf "[Bootchart]" "ScaleY=1"
@@ -151,7 +161,7 @@ chart "drop-ins in name order, after bootchart.conf" "$out"
 expect ScaleX=4.000000 ScaleY=5.000000 Cmdline=0 PerCPU=1
 
 reset
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
+put "$main" "[Bootchart]" "Samples=3" "Frequency=0.01" "Relative=yes" "Output=$out"
 put $etc/50-x.conf "[Bootchart]" "ScaleX=1"
 put $run/50-x.conf "[Bootchart]" "ScaleX=2" "Cmdline=yes"
 put $local/50-x.conf "[Bootchart]" "ScaleX=3" "Cmdline=yes"
@@ -167,17 +177,17 @@ chart "a drop-in hides those of its name in later directories" "$out"
 expect ScaleX=1.000000 Cmdline=0 ScaleY=2.000000 ControlGroup=0 Filter=0 PerCPU=0 PlotEntropyGraph=0
 
 reset
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" \
+put "$main" "[Bootchart]" "Samples=3" "Frequency=0.01" "Relative=yes" "Output=$out" \
         "Filter=no" "ScaleX=2" "ScaleY=3" "Init=/sbin/init"
 put $etc/10-bad.conf "[Bootchart]" \
         "Samples=many" "Frequency=fast" "Relative=maybe" "Filter=sometimes" "ScaleX=wide" \
         "ScaleY=" "Output=relative/out" "Init=init" "ControlGroup=yes"
 chart "a value that does not parse leaves the one before" "$out"
-expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 ScaleX=2.000000 ScaleY=3.000000 \
+expect Samples=3 Frequency=0.010000 Relative=1 Filter=0 ScaleX=2.000000 ScaleY=3.000000 \
         "Output=$out" Init=/sbin/init ControlGroup=1
 
 reset
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out" \
+put "$main" "[Bootchart]" "Samples=3" "Frequency=0.01" "Relative=yes" "Output=$out" \
         "ScaleX=2" "no equals sign" "ScaleY=3" "[Bootchart" "Filter=no"
 put $etc/10-bad.conf "[Bootchart]" "no equals sign" "Cmdline=yes" "[Bootchart" "PerCPU=yes"
 put $usr/20-later.conf "[Bootchart]" "ControlGroup=yes"
@@ -201,7 +211,7 @@ done
 reset
 max=$(getconf LINE_MAX)
 pad() { head -c "$1" /dev/zero | tr '\0' "$2"; }
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
+put "$main" "[Bootchart]" "Samples=3" "Frequency=0.01" "Relative=yes" "Output=$out"
 put $etc/10-long.conf "[Bootchart]" \
         "ScaleY=$(pad $((max - 8)) ' ')3" \
         "ScaleX=$(pad $((max - 7)) ' ')4" \
@@ -217,7 +227,7 @@ done
 [ "$warned" = 5 ] || { echo "not ok - $case: $warned warnings, want 5"; cat "$d/log"; fail=1; }
 
 reset
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
+put "$main" "[Bootchart]" "Samples=3" "Frequency=0.01" "Relative=yes" "Output=$out"
 put $etc/10-etc.conf "[Bootchart]" "ScaleX=1"
 put $local/20-local.conf "[Bootchart]" "ScaleY=2"
 put $usr/30-usr.conf "[Bootchart]" "Cmdline=yes"
@@ -227,7 +237,7 @@ mkdir $run
 expect ScaleX=1.000000 ScaleY=2.000000 Cmdline=1
 
 reset
-put "$main" "[Bootchart]" "Samples=3" "Frequency=50" "Relative=yes" "Output=$out"
+put "$main" "[Bootchart]" "Samples=3" "Frequency=0.01" "Relative=yes" "Output=$out"
 put $etc/.10-hidden.conf "[Bootchart]" "ScaleX=9"
 put $usr/.20-hidden.conf "[Bootchart]" "Cmdline=yes"
 put $d/linked.conf "[Bootchart]" "PerCPU=yes"
@@ -240,9 +250,9 @@ reset
 put "$main" "[Bootchart]" "Samples=9" "Frequency=10" "Relative=no" "Filter=yes" "Output=$d/elsewhere" \
         "Init=/sbin/init" "PlotMemoryUsage=no" "PlotEntropyGraph=no" "ScaleX=9" "ScaleY=9" \
         "ControlGroup=no" "PerCPU=no" "Cmdline=no"
-chart "the command line over the files" "$out" -n 3 -f 50 -r -F -o "$out" -i /sbin/other -p -e \
+chart "the command line over the files" "$out" -n 3 -f 0.01 -r -F -o "$out" -i /sbin/other -p -e \
         -x 2 -y 3 -c --per-cpu -C
-expect Samples=3 Frequency=50.000000 Relative=1 Filter=0 "Output=$out" Init=/sbin/other \
+expect Samples=3 Frequency=0.010000 Relative=1 Filter=0 "Output=$out" Init=/sbin/other \
         PlotMemoryUsage=1 PlotEntropyGraph=1 ScaleX=2.000000 ScaleY=3.000000 ControlGroup=1 \
         PerCPU=1 Cmdline=1
 
