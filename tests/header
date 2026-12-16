@@ -5,10 +5,8 @@
 # header's lines overlap. The page ends where the chart does. What the samples were and cost is
 # drawn at the header's 12px, a line below the one before it.
 set -e
-d=$(mktemp -d)
-trap 'rm -rf "$d"' EXIT
-proc=$d/proc
-mkdir -p "$proc/1/task/1" "$d/out"
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/1/task/1"
 printf 'pgpgin 0\npgpgout 0\n' > "$proc/vmstat"
 printf 'version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n' > "$proc/schedstat"
 printf 'systemd\n' > "$proc/1/comm"
@@ -24,7 +22,15 @@ printf '0 0 0\n' > "$proc/2/schedstat"
 cmdline="console=ttyS0 root=/dev/vda -- $(printf 'option%03d ' $(seq 1 40))"
 printf '%s\n' "$cmdline" > "$proc/cmdline"
 
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 100 -n 20
+# 20 samples, each let go once the one before it is taken, however slow the runner: a HUP while
+# the twentieth waits ends the chart with it
+chart -r -f 100
+for i in $(seq 18); do
+        sample
+done
+kill -HUP $sampler
+release file
+wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
 
 fail=0
 grep -qE '>Sampler: [0-9]+\.[0-9]ms of CPU for 20 samples, [0-9]+us a sample<' "$d"/out/*.svg ||
