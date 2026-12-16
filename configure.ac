@@ -117,12 +117,12 @@ CC_CHECK_FLAGS_APPEND([with_cflags], [CFLAGS], [\
         -fPIE \
         --param=ssp-buffer-size=4])
 
+# No -pie: gcc and clang link a PIE by default, and with -static gcc drops it and clang fails (#113)
 CC_CHECK_FLAGS_APPEND([with_ldflags], [LDFLAGS], [\
         -Wl,--as-needed \
         -Wl,--no-undefined \
         -Wl,-z,relro \
-        -Wl,-z,now \
-        -pie])
+        -Wl,-z,now])
 
 # An optimized build is the one shipped. Ubuntu's gcc already defines _FORTIFY_SOURCE=3, and
 # defining it again is an error under the probe's -Werror: undefine it first.
