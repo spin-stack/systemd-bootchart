@@ -25,7 +25,8 @@
  * A process's cpu_ns, wait_ns, read_bytes and write_bytes are what it did while the chart ran,
  * as its label says, counted for one already running from the first sample that read them.
  * read_bytes and write_bytes are null when its /proc/PID/io could not be read, as on a kernel
- * without CONFIG_TASK_IO_ACCOUNTING or for another user's process to a sampler that is not root.
+ * without CONFIG_TASK_IO_ACCOUNTING or for another user's process to a sampler that is not root,
+ * and for one already running when its first sample could not read it.
  * first_seen and last_seen are the times of the samples that saw it first and last.
  */
 

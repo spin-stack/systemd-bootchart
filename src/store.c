@@ -350,7 +350,9 @@ static void pid_read_identity(int procfd, struct ps_struct *ps) {
 
 /* The process's read_bytes and write_bytes from /proc/PID/io; the sample keeps the last values
  * when it cannot be read. A process whose io does not exist is not asked again: on a kernel
- * without CONFIG_TASK_IO_ACCOUNTING none does. */
+ * without CONFIG_TASK_IO_ACCOUNTING none does. Nor is one already running when the chart began
+ * whose io is first read after its first sample: what it read and wrote before the chart cannot
+ * be told from what it did in it, so it is unknown, never counted from 0 (#101). */
 static void pid_read_io(int procfd, struct ps_struct *ps, struct ps_sched_struct *sample) {
         char buf[512], name[64];
         char *line;
@@ -364,6 +366,10 @@ static void pid_read_io(int procfd, struct ps_struct *ps, struct ps_sched_struct
         ps->no_io = n == -ENOENT;
         if (n <= 0)
                 return;
+        if (!ps->io_read && !ps->born_in_chart && sample->prev != ps->first) {
+                ps->no_io = true;
+                return;
+        }
         ps->io_read = true;
 
         for (line = buf; line && *line; line = bufgetline(line)) {

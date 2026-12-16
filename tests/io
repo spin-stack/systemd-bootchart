@@ -2,6 +2,9 @@
 # The IO graphs show a boot's read and write bursts; /proc/PID/io says whose they were. The chart
 # labels each process with what it read and wrote while the chart ran, and strips the intervals in
 # which it did. An io that cannot be read for a while, here a link to itself, is read again. A
+# process already running when the chart began holds io from before it: when its io cannot be read
+# the first time, that io cannot be told from what it did while charted, so its io is unknown, never
+# counted from 0 (#101). One started in the chart did all its io in it, counted from 0. A
 # kernel without CONFIG_TASK_IO_ACCOUNTING has no /proc/PID/io: the chart then says it does not
 # know what each process read and wrote, and the JSON has null, not 0, which a boot that read
 # nothing from disk would show. A process whose io is never read, as another user's to a sampler
@@ -39,16 +42,34 @@ process 70 1 kworker /init.scope 0 0 0
 rm "$proc/70/io"
 
 chart -r -f 100 -c
-# journald reads 12 MB and writes 2.5 MB while it runs; then it reads more without running, which a
-# process cannot do, so the chart keeps what it read while it ran
-printf "read_bytes: 0\nwrite_bytes: 0\n" > "$d/io"
+# udevd starts in the chart, its io unreadable at first
+mkdir -p "$d/63/task"
+printf "systemd-udevd\n" > "$d/63/comm"
+printf "63 (systemd-udevd) S 1 0 0\n" > "$d/63/stat"
+printf "0::/system.slice/systemd-udevd.service\n" > "$d/63/cgroup"
+printf "1000000 0 1\n" > "$d/63/schedstat"
+: > "$d/63/cmdline"
+ln -s io "$d/63/io"
+mv "$d/63" "$proc/63"
+sample
+# journald had read 50 MB before the chart and reads 5 MB in it; udevd reads 12 MB and writes
+# 2.5 MB, then reads more without running, which a process cannot do, so the chart keeps what it
+# read while it ran
+printf "read_bytes: 50000000\nwrite_bytes: 0\n" > "$d/io"
 mv "$d/io" "$proc/62/io"
-process 62 1 systemd-journal /system.slice/systemd-journald.service 3000000 12000000 2500000
+printf "read_bytes: 12000000\nwrite_bytes: 2500000\n" > "$d/io"
+mv "$d/io" "$proc/63/io"
+put 62/schedstat "2000000 0 2\n"
+put 63/schedstat "2000000 0 2\n"
+sample
+printf "read_bytes: 55000000\nwrite_bytes: 0\n" 1<> "$proc/62/io"
+put 62/schedstat "3000000 0 3\n"
+put 63/schedstat "3000000 0 3\n"
 put 1/schedstat "6000000 0 2\n"
 put 61/schedstat "2000000 0 2\n"
 put 1/io "read_bytes: 5000000\nwrite_bytes: 0\n"
 sample
-put 62/io "read_bytes: 99000000\nwrite_bytes: 2500000\n"
+printf "read_bytes: 99000000\nwrite_bytes: 2500000\n" 1<> "$proc/63/io"
 end_chart
 
 svg=$(echo "$d"/out/*.svg)
@@ -56,7 +77,8 @@ fail=0
 expect() {
         grep -qF -- "$1" "$svg" || { echo "not ok - the chart has no $1"; fail=1; }
 }
-expect '<![CDATA[systemd-journal]]> [62]<tspan class="run">2.0ms, 12.0MB read, 2.5MB written</tspan>'
+expect '<![CDATA[systemd-udevd]]> [63]<tspan class="run">3.0ms, 12.0MB read, 2.5MB written</tspan>'
+expect '<![CDATA[systemd-journal]]> [62]<tspan class="run">2.0ms</tspan>'
 expect '<rect class="io"'
 ! grep -F 'no /proc/PID/io could be read' "$svg" || { echo "not ok - a kernel that counts is said not to"; fail=1; }
 python3 - "$svg" "$d"/out/*.json <<'PY' || fail=1
@@ -65,8 +87,10 @@ svg = open(sys.argv[1]).read()
 io = {p["pid"]: (p["read_bytes"], p["write_bytes"]) for p in json.load(open(sys.argv[2]))["processes"]}
 unit = [l for l in svg.splitlines() if "<![CDATA[systemd-journald.service]]> (2 processes)" in l]
 bad = []
-if io.get(62) != (12000000, 2500000):
-    bad.append("systemd-journal [62] read and wrote %r, not (12000000, 2500000)" % (io.get(62),))
+if io.get(63) != (12000000, 2500000):
+    bad.append("systemd-udevd [63] read and wrote %r, not (12000000, 2500000)" % (io.get(63),))
+if io.get(62) != (None, None):
+    bad.append("systemd-journal [62], whose io before the chart was not read, read and wrote %r" % (io.get(62),))
 if io.get(61) != (None, None):
     bad.append("journal-flush [61], whose io was never read, read and wrote %r" % (io.get(61),))
 if '<![CDATA[journal-flush]]> [61]<tspan class="run">1.0ms</tspan>' not in svg:
