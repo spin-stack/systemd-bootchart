@@ -1004,8 +1004,8 @@ static void svg_ps_bars(FILE *of,
                 else
                         fprintf(of, "%.01fms", to_ms(ps_cpu(ps)));
                 svg_wait_amount(of, ps_wait(ps));
-                if (ps_io(ps, &read_bytes, &write_bytes))
-                        svg_io_amounts(of, ", ", read_bytes, write_bytes);
+                ps_io(ps, &read_bytes, &write_bytes);
+                svg_io_amounts(of, ", ", read_bytes, write_bytes);
                 fprintf(of, "</tspan> <![CDATA[%s]]></text>\n", strempty(ps_unit(ps)));
 
                 /* paint lines to the parent process */

@@ -30,9 +30,9 @@ process 1 0 systemd /init.scope 5000000 1000000 0
 process 62 1 systemd-journal /system.slice/systemd-journald.service 1000000 0 0
 rm "$proc/62/io"
 ln -s io "$proc/62/io"
-process 63 62 journal-flush /system.slice/systemd-journald.service 1000000 0 0
-rm "$proc/63/io"
-ln -s io "$proc/63/io"
+process 61 1 journal-flush /system.slice/systemd-journald.service 1000000 0 0
+rm "$proc/61/io"
+ln -s io "$proc/61/io"
 
 chart -r -f 100 -c
 # journald reads 12 MB and writes 2.5 MB while it runs; then it reads more without running, which a
@@ -41,7 +41,7 @@ printf "read_bytes: 0\nwrite_bytes: 0\n" > "$d/io"
 mv "$d/io" "$proc/62/io"
 process 62 1 systemd-journal /system.slice/systemd-journald.service 3000000 12000000 2500000
 put 1/schedstat "6000000 0 2\n"
-put 63/schedstat "2000000 0 2\n"
+put 61/schedstat "2000000 0 2\n"
 sample
 put 62/io "read_bytes: 99000000\nwrite_bytes: 2500000\n"
 end_chart
@@ -62,14 +62,14 @@ unit = [l for l in svg.splitlines() if "<![CDATA[systemd-journald.service]]> (2 
 bad = []
 if io.get(62) != (12000000, 2500000):
     bad.append("systemd-journal [62] read and wrote %r, not (12000000, 2500000)" % (io.get(62),))
-if io.get(63) != (None, None):
-    bad.append("journal-flush [63], whose io was never read, read and wrote %r" % (io.get(63),))
-if '<![CDATA[journal-flush]]> [63]<tspan class="run">1.0ms</tspan>' not in svg:
-    bad.append("journal-flush [63] is labelled with more than its CPU time")
+if io.get(61) != (None, None):
+    bad.append("journal-flush [61], whose io was never read, read and wrote %r" % (io.get(61),))
+if '<![CDATA[journal-flush]]> [61]<tspan class="run">1.0ms</tspan>' not in svg:
+    bad.append("journal-flush [61] is labelled with more than its CPU time")
 if len(unit) != 1 or "MB" in unit[0]:
-    bad.append("the unit of journal-flush [63] has %r, not one row without disk amounts" % unit)
-if "[63]</text>" in svg.split(">Top disk I/O:</text>")[1].split('class="t2"')[0]:
-    bad.append("journal-flush [63] is in the top disk I/O table")
+    bad.append("the unit of journal-flush [61] has %r, not one row without disk amounts" % unit)
+if "[61]</text>" in svg.split(">Top disk I/O:</text>")[1].split('class="t2"')[0]:
+    bad.append("journal-flush [61] is in the top disk I/O table")
 for b in bad:
     print("not ok - " + b)
 sys.exit(1 if bad else 0)
