@@ -108,6 +108,10 @@ struct ps_struct {
         int comm;
         int io;
         bool no_io;
+        /* its io was read: what it read and wrote is otherwise unknown, not 0, as on a kernel
+         * without CONFIG_TASK_IO_ACCOUNTING or for another user's process to a sampler that is
+         * not root */
+        bool io_read;
         int cgroup_fd;
         struct ps_thread *threads;
         size_t n_threads, n_threads_allocated;

@@ -1172,6 +1172,7 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 double wait;
                 uint64_t read_bytes;
                 uint64_t write_bytes;
+                bool io_unknown;
                 int processes;
         } units[256] = {};
         const struct unit_total *u;
@@ -1199,6 +1200,8 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 units[n].wait += ps_wait(ps);
                 units[n].read_bytes += ps_read_bytes(ps);
                 units[n].write_bytes += ps_write_bytes(ps);
+                /* a sum one of whose terms is unknown is unknown */
+                units[n].io_unknown |= !ps->io_read;
                 units[n].processes++;
         }
 
@@ -1210,7 +1213,8 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 u = top.item[n];
                 fprintf(of, "%3.01fms", to_ms(u->total));
                 svg_wait_amount(of, u->wait);
-                svg_io_amounts(of, ", ", u->read_bytes, u->write_bytes);
+                if (!u->io_unknown)
+                        svg_io_amounts(of, ", ", u->read_bytes, u->write_bytes);
                 fprintf(of, " - <![CDATA[%s]]> (%d %s)</text>\n",
                         u->unit, u->processes, u->processes == 1 ? "process" : "processes");
         }
@@ -1222,13 +1226,16 @@ static void svg_top_ten_io(FILE *of, struct ps_struct *ps_first) {
         struct top top = {};
         struct ps_struct *ps = ps_first;
         const struct ps_struct *p;
+        bool counted = false;
         size_t n;
 
-        while ((ps = get_next_ps(ps, ps_first)))
+        while ((ps = get_next_ps(ps, ps_first))) {
+                counted |= ps->io_read;
                 top_put(&top, ps, (double) ps_read_bytes(ps) + ps_write_bytes(ps));
+        }
 
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"0\">Top disk I/O:</text>\n");
-        if (!io_counted())
+        if (!counted)
                 fprintf(of, "<text class=\"t3\" x=\"20\" y=\"20\">unknown: no /proc/PID/io could be read</text>\n");
         for (n = 0; top_row(of, &top, n); n++) {
                 p = top.item[n];
