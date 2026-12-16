@@ -46,6 +46,7 @@ systemunitdir=$(rootprefix)/lib/systemd/system
 AM_CFLAGS = $(OUR_CFLAGS)
 AM_LDFLAGS = $(OUR_LDFLAGS)
 AM_CPPFLAGS = \
+	$(OUR_CPPFLAGS) \
 	-include $(top_builddir)/config.h \
 	-DPKGSYSCONFDIR=\"$(pkgsysconfdir)\" \
 	-DSYSTEM_CONFIG_UNIT_PATH=\"$(pkgsysconfdir)/system\" \
