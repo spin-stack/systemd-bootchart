@@ -35,7 +35,14 @@ t ./systemd-bootchart -o "$d" -f 100000 -n 50 -r
 hup() {
         mkdir "$d/hup"
         timeout --foreground 10 ./systemd-bootchart -o "$d/hup" -r -f 50 -n 1000 &
-        sleep 0.5
+        # the HUP goes once a sample has opened a process's schedstat, which the sampler does only
+        # after it set up for the HUP, however slow its start (#105); 10 s at most, as the chart
+        local sampler= waited=0
+        until [ -n "$sampler" ] && ls -l /proc/$sampler/fd 2>/dev/null | grep -q ' /proc/[0-9]*/schedstat$'; do
+                [ $((waited += 1)) -le 200 ] || { echo "# no sample in 10 s"; return 1; }
+                sleep 0.05
+                read sampler 2>/dev/null < /proc/$!/task/$!/children
+        done
         kill -HUP $!
         wait $! || return 1
         python3 - "$d"/hup/*.json <<'PY'
