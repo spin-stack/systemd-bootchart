@@ -6,7 +6,8 @@
 # know what each process read and wrote, and the JSON has null, not 0, which a boot that read
 # nothing from disk would show. A process whose io is never read, as another user's to a sampler
 # that is not root, is unknown in the same way while the others' are counted, and so is its unit's
-# sum.
+# sum, unless it did nothing: a process that never ran hid no io (#81). An io that exists but can
+# never be read is as unknown as one that does not exist.
 set -e
 . "${0%/*}/chart.sh"
 
@@ -45,6 +46,7 @@ mv "$d/io" "$proc/62/io"
 process 62 1 systemd-journal /system.slice/systemd-journald.service 3000000 12000000 2500000
 put 1/schedstat "6000000 0 2\n"
 put 61/schedstat "2000000 0 2\n"
+put 1/io "read_bytes: 5000000\nwrite_bytes: 0\n"
 sample
 put 62/io "read_bytes: 99000000\nwrite_bytes: 2500000\n"
 end_chart
@@ -71,6 +73,9 @@ if '<![CDATA[journal-flush]]> [61]<tspan class="run">1.0ms</tspan>' not in svg:
     bad.append("journal-flush [61] is labelled with more than its CPU time")
 if len(unit) != 1 or "MB" in unit[0]:
     bad.append("the unit of journal-flush [61] has %r, not one row without disk amounts" % unit)
+init = [l for l in svg.splitlines() if l.endswith("<![CDATA[init.scope]]> (1 process)</text>")]
+if len(init) != 1 or ", 4.0MB read - " not in init[0]:
+    bad.append("the unit of systemd [1], which read 4 MB beside an idle kworker [70] whose io is unknown, has %r" % init)
 if "[61]</text>" in svg.split(">Top disk I/O:</text>")[1].split('class="t2"')[0]:
     bad.append("journal-flush [61] is in the top disk I/O table")
 for b in bad:
@@ -79,20 +84,24 @@ sys.exit(1 if bad else 0)
 PY
 [ $fail -eq 0 ] || grep -F '[CDATA[' "$svg"
 
-rm "$proc"/*/io
-mkdir "$d/noio"
-timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/noio" -r -f 100 -n 5
-python3 - "$d"/noio/*.svg "$d"/noio/*.json <<'PY' || fail=1
+# every io missing, then every io a link to itself, which exists but cannot be read
+for io in missing looping; do
+        rm -f "${proc:?}"/*/io
+        [ $io = missing ] || for p in "$proc"/*/; do ln -s io "$p/io"; done
+        mkdir "$d/$io"
+        timeout 30 ./systemd-bootchart --proc "$proc" -o "$d/$io" -r -f 100 -n 5
+        python3 - $io "$d/$io"/*.svg "$d/$io"/*.json <<'PY' || fail=1
 import json, sys
 bad = []
 if ('>Top disk I/O:</text>\n<text class="t3" x="20" y="20">unknown: no /proc/PID/io could be read</text>\n'
-        not in open(sys.argv[1]).read()):
+        not in open(sys.argv[2]).read()):
     bad.append("the chart does not say that disk I/O is unknown")
-for p in json.load(open(sys.argv[2]))["processes"]:
+for p in json.load(open(sys.argv[3]))["processes"]:
     if p["read_bytes"] is not None or p["write_bytes"] is not None:
         bad.append("%s [%d] read %r and wrote %r" % (p["name"], p["pid"], p["read_bytes"], p["write_bytes"]))
 for b in bad:
-    print("not ok - " + b)
+    print("not ok - with every io %s, %s" % (sys.argv[1], b))
 sys.exit(1 if bad else 0)
 PY
+done
 exit $fail
