@@ -14,8 +14,8 @@ printf '1 (systemd) S 0 0 0\n' > "$proc/1/stat"
 printf '0::/init.scope\n' > "$proc/1/cgroup"
 printf '5000000 0 1\n' > "$proc/1/schedstat"
 
-# of 10 samples at 50 ms the second waits 1 s, past the chart's end: it scraps the 8 left, so
-# the chart has 2 samples. A sample 1 that stalls 0.5 s scraps the 9 left itself and no second
+# of 10 samples at 50 ms the second waits 1 s, past the chart's end: it scraps the 8 left and is
+# the last sample. A sample 1 that stalls 0.5 s scraps the 9 left itself and no second
 # sample comes: the one waiting for it is then stopped, not taken for a sampler that stopped
 # reading /proc/schedstat. Either way, what is recorded and what is dropped make the 10 asked.
 gate "$proc"
@@ -66,9 +66,10 @@ def read(out):
     return t, dropped, said(r"Samples=(-?[0-9]+)")
 
 t, dropped, left = read(sys.argv[1])
-if len(t) + dropped != 10 or left != len(t):
-    errors.append("of 10 asked, %d recorded and %d dropped, and Samples=%d: they must make 10, "
-                  "and Samples= be the recorded" % (len(t), dropped, left))
+if len(t) > 2 or len(t) + dropped != 10 or left != len(t):
+    errors.append("of 10 asked with the second held past the end, %d recorded and %d dropped, and "
+                  "Samples=%d: at most 2 recorded, the rest dropped, Samples= the recorded"
+                  % (len(t), dropped, left))
 
 t, dropped, left = read(sys.argv[2])
 if left != 1000 - dropped:
