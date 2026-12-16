@@ -117,8 +117,7 @@ CC_CHECK_FLAGS_APPEND([with_cflags], [CFLAGS], [\
         -fPIE \
         --param=ssp-buffer-size=4])
 
-# No -pie. A dynamic build is a PIE without it: gcc and clang link one by default. The static
-# release cannot be one with it: gcc drops it next to -static, and clang rejects it under -Werror (#113).
+# No -pie: gcc and clang link a PIE by default, and with -static gcc drops it and clang fails (#113)
 CC_CHECK_FLAGS_APPEND([with_ldflags], [LDFLAGS], [\
         -Wl,--as-needed \
         -Wl,--no-undefined \
