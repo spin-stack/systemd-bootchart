@@ -117,12 +117,13 @@ CC_CHECK_FLAGS_APPEND([with_cflags], [CFLAGS], [\
         -fPIE \
         --param=ssp-buffer-size=4])
 
+# No -pie. A dynamic build is a PIE without it: gcc and clang link one by default. The static
+# release cannot be one with it: gcc drops it next to -static, and clang rejects it under -Werror (#113).
 CC_CHECK_FLAGS_APPEND([with_ldflags], [LDFLAGS], [\
         -Wl,--as-needed \
         -Wl,--no-undefined \
         -Wl,-z,relro \
-        -Wl,-z,now \
-        -pie])
+        -Wl,-z,now])
 
 # An optimized build is the one shipped. Ubuntu's gcc already defines _FORTIFY_SOURCE=3, and
 # defining it again is an error under the probe's -Werror: undefine it first.
