@@ -8,11 +8,15 @@ set -e
 . "${0%/*}/chart.sh"
 
 # -f 10: half a second is 5 samples, an interval 100 ms. Each case is who runs the CPU for 100 ms
-# by each of the samples 1 to 15: pid 1 (1), the sampler (s), which /proc lists only then, or no
-# one (.); and the sample idle is marked at, if any. Sample 16 reads what 15 did. The sampler had
-# run 1 s before /proc lists it, which is not taken off.
+# by each of the samples 1 to 15: pid 1 (1), the sampler (s), or no one (.); and the sample idle is
+# marked at, if any. Sample 16 reads what 15 did. /proc lists the sampler from sample 1 in a case
+# where it runs, or else from a +, until a -; no one runs by a + or a -. The sampler had run 1 s
+# before /proc lists it, which is not taken off.
+# left: the window that ends at the sampler's last sample takes off all of its CPU time.
+# late: the walk starts at the first sample that saw processes, not at the sampler's first.
 fail=0
-for case in "busy 111111111111..." "quiet 1111....1.....1 9" "listed 1sss1ssssssssss 5" "still ............... 0"; do
+for case in "busy 111111111111..." "quiet 1111....1.....1 9" "listed 1sss1ssssssssss 5" "left ssssss-........ 1" \
+            "late 1.1.1+sssss.... 5" "still ............... 0"; do
         set -- $case
         rm -rf "$proc" "$d/out" "$d/self"
         mkdir -p "$proc/1/task" "$d/out"
@@ -24,20 +28,20 @@ for case in "busy 111111111111..." "quiet 1111....1.....1 9" "listed 1sss1ssssss
         printf "%012d 0 1\n" 0 > "$proc/1/schedstat"
 
         chart -r -f 10
-        case $2 in *s*)
-                mkdir -p "$d/self/task"
-                printf "bootchart\n" > "$d/self/comm"
-                printf "$sampler (bootchart) S 1 0 0\n" > "$d/self/stat"
-                printf "0::/init.scope\n" > "$d/self/cgroup"
-                printf "%012d 0 1\n" 1000000000 > "$d/self/schedstat"
-                mv "$d/self" "$proc/$sampler"
-        esac
+        mkdir -p "$d/self/task"
+        printf "bootchart\n" > "$d/self/comm"
+        printf "$sampler (bootchart) S 1 0 0\n" > "$d/self/stat"
+        printf "0::/init.scope\n" > "$d/self/cgroup"
+        printf "%012d 0 1\n" 1000000000 > "$d/self/schedstat"
+        case $2 in *+*) ;; *s*) mv "$d/self" "$proc/$sampler" ;; esac
         runs=$2 cpu=0 init=0 own=1000000000
         while [ -n "$runs" ]; do
                 rest=${runs#?}
                 case ${runs%"$rest"} in
                 1) cpu=$((cpu + 100000000)) init=$((init + 100000000)) ;;
                 s) cpu=$((cpu + 100000000)) own=$((own + 100000000)) ;;
+                +) mv "$d/self" "$proc/$sampler" ;;
+                -) mv "$proc/$sampler" "$d/self" ;;
                 esac
                 runs=$rest
                 printf "version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 %012d 0 1\n" $cpu > "$d/schedstat"
