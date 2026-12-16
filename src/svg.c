@@ -716,6 +716,12 @@ static struct ps_struct *get_next_ps(struct ps_struct *ps, struct ps_struct *ps_
 
 }
 
+/* Whether the process ran, waited for a CPU, read or wrote while the chart ran: what the process
+ * graph draws, and what a unit's row in the unit table counts (#81, #89). */
+static bool ps_did_something(const struct ps_struct *ps) {
+        return ps_cpu_ns(ps) > 0 || ps_wait_ns(ps) > 0 || ps_read_bytes(ps) > 0 || ps_write_bytes(ps) > 0;
+}
+
 static bool ps_filter(struct ps_struct *ps) {
         if (!arg_filter)
                 return false;
@@ -728,10 +734,10 @@ static bool ps_filter(struct ps_struct *ps) {
         if (ps->pid == 2)
                 return false;
 
-        /* Drop what did not run while the chart did, idle kernel threads mostly. Whatever ran is
-         * kept however briefly: in a boot of a few hundred milliseconds, a generator's 1 ms or an
-         * executor's single sample is a part of it. */
-        return ps_cpu_ns(ps) <= 0;
+        /* Drop what did nothing while the chart ran, idle kernel threads mostly. Whatever did
+         * something is kept however briefly: in a boot of a few hundred milliseconds, a generator's
+         * 1 ms or an executor's single sample is a part of it. */
+        return !ps_did_something(ps);
 }
 
 static void svg_do_initcall(FILE *of, struct list_sample_data *head, int count_only, double graph_start) {
@@ -1104,8 +1110,8 @@ struct top {
         double amount[10];
 };
 
-/* Puts ITEM among the ten largest. One whose AMOUNT is none is not one of them, and of two
- * equal the one put first stays first. */
+/* Puts ITEM among the ten largest. One whose AMOUNT is not above an empty row's is not one of
+ * them, and of two equal the one put first stays first. */
 static void top_put(struct top *top, const void *item, double amount) {
         size_t n, m;
 
@@ -1136,6 +1142,8 @@ static void svg_top_ten_cpu(FILE *of, struct ps_struct *ps_first) {
         const struct ps_struct *p;
         size_t n;
 
+        /* a CPU table: one that only waited, read or wrote is in the process graph and its
+         * unit's row, not here */
         while ((ps = get_next_ps(ps, ps_first)))
                 top_put(&top, ps, ps_cpu(ps));
 
@@ -1159,7 +1167,8 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 int processes;
         } units[256] = {};
         const struct unit_total *u;
-        struct top top = {};
+        /* every unit here did something: one that ran nothing is listed after those that ran */
+        struct top top = { .amount = { [0 ... ELEMENTSOF(top.amount) - 1] = -1 } };
         struct ps_struct *ps;
         int n_units = 0, n;
 
@@ -1167,7 +1176,8 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
         while ((ps = get_next_ps(ps, ps_first))) {
                 const char *unit = ps_unit(ps);
 
-                if (!unit)
+                /* the processes whose amounts the row sums (#20, #81) */
+                if (!unit || !ps_did_something(ps))
                         continue;
 
                 for (n = 0; n < n_units && !streq(units[n].unit, unit); n++)
@@ -1181,9 +1191,7 @@ static void svg_top_ten_units(FILE *of, struct ps_struct *ps_first) {
                 units[n].wait += ps_wait(ps);
                 units[n].read_bytes += ps_read_bytes(ps);
                 units[n].write_bytes += ps_write_bytes(ps);
-                /* the processes whose amounts the row sums (#20) */
-                if (ps_cpu(ps) > 0 || ps_wait(ps) > 0 || ps_read_bytes(ps) > 0 || ps_write_bytes(ps) > 0)
-                        units[n].processes++;
+                units[n].processes++;
         }
 
         for (n = 0; n < n_units; n++)

@@ -7,7 +7,8 @@
 # it ran less than a tenth of the time and waited less than a tenth gets no bars, even if the two
 # add up to more. An orange strip along the row's bottom marks the intervals in which it read or
 # wrote. A short bar has its label just after it, a dashed line joins its row to its parent's bar,
-# and the header counts what was not drawn.
+# and the header counts what was not drawn. What is drawn is what ran, waited or read or wrote
+# while the chart ran, and a unit's row in the unit table counts its processes drawn (#89).
 set -e
 . "${0%/*}/chart.sh"
 
@@ -22,11 +23,11 @@ step() {
         n=$((n + 1))
 }
 
-process() { # pid ppid comm runtime-ns waittime-ns read-bytes write-bytes
+process() { # pid ppid comm runtime-ns waittime-ns read-bytes write-bytes [unit]
         mkdir -p "$proc/$1/task"
         put "$1/comm" "$3\n"
         put "$1/stat" "$1 ($3) S $2 0 0\n"
-        put "$1/cgroup" "0::/init.scope\n"
+        put "$1/cgroup" "0::/${8:-init.scope}\n"
         put "$1/cmdline" ""
         put "$1/io" "read_bytes: $6\nwrite_bytes: $7\n"
         put "$1/schedstat" "$4 $5 1\n"
@@ -40,15 +41,23 @@ process 70 1 before 85000000 40000000 50000000 0
 process 90 1 busy 100000000 0 0 0
 # idle does not run while the chart runs, so it is filtered
 process 60 1 idle 4000000 0 0 0
+# queued and writer run before the chart
+process 61 1 queued 3000000 0 0 0 queued.service
+process 62 1 writer 10000000 0 0 0 writer.service
 
-chart -r -f 10
+chart -r -c -f 10
 n=1
 # systemd runs 60 ms, so it is drawn and its children's lines end at its bar; before runs 60 ms,
 # waits 30 ms and reads 1 MB; busy runs 1.5 s and waits 1 s, more than an interval
 process 1 0 systemd 61000000 0 0 0
 process 70 1 before 145000000 70000000 51000000 0
 process 90 1 busy 1600000000 1000000000 0 0
+# queued waits 50 ms for a CPU and gets none; writer drops to 2 ms, as when a thread other than
+# the leader execs, then runs to 3 ms and writes 1 MB: what it ran counts as nothing (#81)
+process 61 1 queued 3000000 50000000 0 0 queued.service
+process 62 1 writer 2000000 0 0 0 writer.service
 step
+process 62 1 writer 3000000 0 0 1000000 writer.service
 # born, reader and waiter start while the chart runs. Their first interval is the nominal 100 ms.
 # born runs 10.3 ms of it and writes 2 MB; waiter runs 2 ms and waits 10.3 ms, just over a tenth;
 # reader runs 9.7 ms, waits 9.7 ms and reads 1 MB, each just under a tenth: an io strip, no bars
@@ -96,21 +105,24 @@ def near(a, b):
 def ms(amount):
     return float(amount[:-2]) if amount.endswith("ms") else float(amount[:-1]) * 1000
 rows = {}
-for x, y, name, pid, run in re.findall(r'<text x="([0-9.]+)" y="([0-9.]+)"><!\[CDATA\[(.*?)\]\]> \[([0-9]+)\]<tspan class="run">(.*?)</tspan>', graph):
+for x, y, name, pid, run, unit in re.findall(r'<text x="([0-9.]+)" y="([0-9.]+)"><!\[CDATA\[(.*?)\]\]> \[([0-9]+)\]<tspan class="run">(.*?)</tspan> <!\[CDATA\[(.*?)\]\]>', graph):
     amounts = run.split(", ")
-    rows[int(pid)] = {"top": float(y) - 14, "label_x": float(x), "cpu": ms(amounts[0]), "label": run,
+    rows[int(pid)] = {"top": float(y) - 14, "label_x": float(x), "cpu": ms(amounts[0]), "label": run, "unit": unit,
                       "wait": next((ms(a[:-len(" waiting")]) for a in amounts if a.endswith(" waiting")), 0.0)}
 rects = []
 for cls, x, y, w, h in re.findall(r'<rect class="(ps|cpu|wait|io)" x="([-0-9.]+)" y="([-0-9.]+)" width="([-0-9.]+)" height="([-0-9.]+)"', graph):
     rects.append((cls, float(x), float(y), float(w), float(h)))
 lines = [tuple(map(float, l)) for l in re.findall(r'<line class="dot" x1="([-0-9.]+)" y1="([-0-9.]+)" x2="([-0-9.]+)" y2="([-0-9.]+)" />', graph)]
+# a row's cpu bars and io strips rise from its bottom, which a bar of no height sits on, and the
+# row below's top: those are the row's whose bottom they end at
 def drawn(cls, pid):
     top = rows[pid]["top"]
-    return [(x, y, w, h) for c, x, y, w, h in rects if c == cls and top <= y < top + sy]
+    inside = lambda y, h: top < y + h <= top + sy if cls in ("cpu", "io") else top <= y < top + sy
+    return [(x, y, w, h) for c, x, y, w, h in rects if c == cls and inside(y, h)]
 
 last = max(i for p in plan.values() for i in p)
 processes, filtered = map(int, re.search(r"([0-9]+) processes, ([0-9]+) filtered", svg).groups())
-if sorted(rows) != [1, 70, 80, 85, 90, 95] or (processes, filtered) != (7, 1) or len(times) != last + 1:
+if sorted(rows) != [1, 61, 62, 70, 80, 85, 90, 95] or (processes, filtered) != (9, 1) or len(times) != last + 1:
     print("not ok - drawn %s of %d samples, while the header says %d processes, %d filtered, and the test took %d samples" %
           (sorted(rows), len(times), processes, filtered, last + 1))
     sys.exit(1)
@@ -128,7 +140,7 @@ for pid, row in rows.items():
           "%d's bars are %s, not one over x %.3f..%.3f y %.3f..%.3f" % (pid, bar, start * sx, end * sx, top, bottom))
     label_x = ((end if end - start < 1.5 else start) * sx) + 5
     check(near(row["label_x"], label_x), "%d's label is at x %.3f, not %.3f, 5 px after its bar ends" % (pid, row["label_x"], label_x))
-    counted = [a - b for a, b in zip(reading(pid, last), [0] * 4 if born else reading(pid, first))]
+    counted = [max(0, a - b) for a, b in zip(reading(pid, last), [0] * 4 if born else reading(pid, first))]
     check(abs(row["cpu"] - counted[0] / 1e6) <= 0.06 and abs(row["wait"] - counted[1] / 1e6) <= 0.06,
           "%d's label says %r, not %.1f ms of CPU and %.1f ms waiting" % (pid, row["label"], counted[0] / 1e6, counted[1] / 1e6))
 
@@ -157,13 +169,18 @@ for pid, row in rows.items():
               (pid, cls, ["%.3f,%.3f %.3fx%.3f" % g for g in got], ["%.3f,%.3f %.3fx%.3f" % r for r in want]))
 
 check(rows[90]["label"] == "1.500s, 1000.0ms waiting", "a second and a half of CPU is labelled %r" % rows[90]["label"])
+units = {}
+for row in rows.values():
+    units[row["unit"]] = units.get(row["unit"], 0) + 1
+listed = dict((u, int(n)) for u, n in re.findall(r'<text class="t3" x="20" y="[0-9]+">[^<]* - <!\[CDATA\[(.*?)\]\]> \(([0-9]+) process(?:es)?\)</text>', svg))
+check(listed == units, "the unit table lists %s, while the process graph draws %s" % (listed, units))
 
 for e in errors:
     print("not ok - " + e)
 if errors:
     sys.exit(1)
 parent_x = drawn("ps", 1)[0][0]
-children = (70, 80, 85, 90, 95)
+children = (61, 62, 70, 80, 85, 90, 95)
 for pid in children:
     x, y = drawn("ps", pid)[0][0], rows[pid]["top"] + 10
     check(any(near(a, x) and near(b, y) and near(c, parent_x) and near(e, y) for a, b, c, e in lines),
