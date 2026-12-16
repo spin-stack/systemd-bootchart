@@ -33,6 +33,9 @@ ln -s io "$proc/62/io"
 process 61 1 journal-flush /system.slice/systemd-journald.service 1000000 0 0
 rm "$proc/61/io"
 ln -s io "$proc/61/io"
+# the last process drawn has no io: the others' still say that the kernel counts
+process 70 1 kworker /init.scope 0 0 0
+rm "$proc/70/io"
 
 chart -r -f 100 -c
 # journald reads 12 MB and writes 2.5 MB while it runs; then it reads more without running, which a
