@@ -1,0 +1,40 @@
+#! /bin/sh
+# The chart's "dropped N samples" and the JSON's "dropped" are the samples it was asked for and
+# did not take, whatever made them late: asked less recorded. A sample held 4 intervals drops 3 or
+# more and the chart goes on; one held past the chart's end drops the rest, and no more than that.
+set -e
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/1/task/1"
+printf 'pgpgin 0\npgpgout 0\n' > "$proc/vmstat"
+printf 'version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n' > "$proc/schedstat"
+printf 'systemd\n' > "$proc/1/comm"
+printf '1 (systemd) S 0 0 0\n' > "$proc/1/stat"
+printf '0::/init.scope\n' > "$proc/1/cgroup"
+printf '5000000 0 1\n' > "$proc/1/schedstat"
+
+# 60 samples of 50 ms: the second waits 200 ms, and the third waits 3.5 s, past the 2.85 s
+# left of the chart however long the rest of each sample took
+chart -r -f 20 -n 60
+sleep 0.2
+sample
+sleep 3.5
+release file
+wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+
+python3 - "$d"/out/*.json "$d"/out/*.svg <<'PY'
+import json, re, sys
+chart = json.load(open(sys.argv[1]))
+svg = open(sys.argv[2]).read()
+recorded = int(re.search(r"recorded ([0-9]+) total", svg).group(1))
+dropped = int(re.search(r"dropped ([0-9]+) samples", svg).group(1))
+errors = []
+if recorded != 3:
+    errors.append("the chart recorded %d samples, not the 3 the test let it take" % recorded)
+if dropped != 60 - recorded:
+    errors.append("the title says dropped %d samples; 60 were asked and %d recorded" % (dropped, recorded))
+if chart.get("dropped") != dropped:
+    errors.append("the JSON says dropped %r, the title %d" % (chart.get("dropped"), dropped))
+for e in errors:
+    print("not ok - " + e)
+sys.exit(1 if errors else 0)
+PY
