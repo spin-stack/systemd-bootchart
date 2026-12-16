@@ -24,8 +24,8 @@
  *
  * A process's cpu_ns, wait_ns, read_bytes and write_bytes are what it did while the chart ran,
  * as its label says, counted for one already running from the first sample that read them.
- * read_bytes and write_bytes are null when no process's /proc/PID/io could be read, as on a
- * kernel without CONFIG_TASK_IO_ACCOUNTING.
+ * read_bytes and write_bytes are null when its /proc/PID/io could not be read, as on a kernel
+ * without CONFIG_TASK_IO_ACCOUNTING or for another user's process to a sampler that is not root.
  * first_seen and last_seen are the times of the samples that saw it first and last.
  */
 
@@ -126,7 +126,7 @@ int json_do(FILE *of,
                         ps->last->sampledata->sampletime - graph_start,
                         ps_cpu_ns(ps),
                         ps_wait_ns(ps));
-                if (io_counted())
+                if (ps->io_read)
                         fprintf(of, "\"read_bytes\": %" PRIu64 ", \"write_bytes\": %" PRIu64 ", ",
                                 ps_read_bytes(ps), ps_write_bytes(ps));
                 else
