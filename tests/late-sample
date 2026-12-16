@@ -1,0 +1,29 @@
+#! /bin/sh
+# A sample that runs late costs the chart the samples it missed, so a chart of -n samples at -f
+# still ends about n/f seconds in: one sample held 3.5 intervals, at -n 10, leaves 8 samples, and
+# the header and the JSON both say so.
+set -e
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/1/task/1"
+printf 'pgpgin 0\npgpgout 0\n' > "$proc/vmstat"
+printf 'version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n' > "$proc/schedstat"
+printf 'systemd\n' > "$proc/1/comm"
+printf '1 (systemd) S 0 0 0\n' > "$proc/1/stat"
+printf '0::/init.scope\n' > "$proc/1/cgroup"
+printf '5000000 0 1\n' > "$proc/1/schedstat"
+
+# the second sample waits at /proc/schedstat for 875 ms, 3.5 intervals of 250 ms: it lost 2
+# samples whether the rest of it took 0 or 120 ms. Every other sample goes at once.
+chart -r -f 4 -n 10
+sleep 0.875
+release file
+wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+
+fail=0
+grep -qF '<!-- Samples=8 -->' "$d"/out/*.svg ||
+        { echo "not ok - the header does not say the chart was cut to 8 samples: $(grep -o 'Samples=[0-9]*' "$d"/out/*.svg)"; fail=1; }
+grep -qF 'recorded 8 total' "$d"/out/*.svg ||
+        { echo "not ok - the chart did not take 8 samples: $(grep -o 'recorded [0-9]* total' "$d"/out/*.svg)"; fail=1; }
+rows=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["samples"]))' "$d"/out/*.json)
+[ "$rows" = 8 ] || { echo "not ok - the JSON has $rows samples, not 8"; fail=1; }
+exit $fail
