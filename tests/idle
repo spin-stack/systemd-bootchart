@@ -12,7 +12,7 @@ set -e
 # one (.); and the sample idle is marked at, if any. Sample 16 reads what 15 did. The sampler had
 # run 1 s before /proc lists it, which is not taken off.
 fail=0
-for case in "busy 111111111111..." "quiet 1111....1.....1 9" "listed 11111ssssssssss 5" "still ............... 0"; do
+for case in "busy 111111111111..." "quiet 1111....1.....1 9" "listed 1sss1ssssssssss 5" "still ............... 0"; do
         set -- $case
         rm -rf "$proc" "$d/out" "$d/self"
         mkdir -p "$proc/1/task" "$d/out"
