@@ -77,6 +77,7 @@ EXTRA_DIST = \
 	tests/io \
 	tests/pressure \
 	tests/json \
+	tests/dropped \
 	tests/header \
 	tests/before-proc \
 	tests/io-graphs \
@@ -213,6 +214,7 @@ TESTS = \
 	tests/io \
 	tests/pressure \
 	tests/json \
+	tests/dropped \
 	tests/header \
 	tests/before-proc \
 	tests/io-graphs \

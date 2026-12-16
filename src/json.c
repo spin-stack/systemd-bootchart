@@ -19,6 +19,10 @@
  * /proc/vmstat's pgpgin and pgpgout, in KiB; and /proc/pressure's some and full totals for
  * cpu, io and memory, in us.
  *
+ * dropped is how many samples the chart was asked for and did not take because a sample ran
+ * late, the number the SVG's title says it dropped. Version 1 had "overrun" in its place, the
+ * count of late samples, which is not the samples dropped.
+ *
  * sampler_cpu_ns is the CPU time the sampler itself took to take the samples, which the
  * system's run time includes and which the processes it charted could not use.
  *
@@ -80,15 +84,15 @@ int json_do(FILE *of,
             int n_cpus,
             double graph_start,
             double interval,
-            int overrun,
+            int dropped,
             double sampler_cpu) {
 
         struct list_sample_data *s;
         struct ps_struct *ps;
         const char *sep;
 
-        fprintf(of, "{\"version\": 1, \"hz\": %g, \"interval\": %g, \"overrun\": %d, \"relative\": %s, \"cpus\": %d, \"sampler_cpu_ns\": %.0f,\n",
-                arg_hz, interval / 1000000000.0, overrun, arg_relative ? "true" : "false", n_cpus, sampler_cpu * 1000000000.0);
+        fprintf(of, "{\"version\": 2, \"hz\": %g, \"interval\": %g, \"dropped\": %d, \"relative\": %s, \"cpus\": %d, \"sampler_cpu_ns\": %.0f,\n",
+                arg_hz, interval / 1000000000.0, dropped, arg_relative ? "true" : "false", n_cpus, sampler_cpu * 1000000000.0);
 
         fputs("\"sample_columns\": [\"time\", \"cpu_run_ns\", \"cpu_wait_ns\", \"pgpgin_kb\", \"pgpgout_kb\", "
               "\"cpu_some_us\", \"cpu_full_us\", \"io_some_us\", \"io_full_us\", \"memory_some_us\", \"memory_full_us\"],\n", of);

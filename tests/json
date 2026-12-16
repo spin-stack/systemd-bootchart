@@ -55,8 +55,8 @@ def check(ok, what):
         errors.append(what)
 def svg_says(pattern):
     return float(re.search(pattern, svg).group(1))
-for key, value in {"version": 1, "hz": 100, "interval": 0.01, "relative": True, "cpus": 2,
-                   "overrun": svg_says(r"dropped ([0-9]+) samples")}.items():
+for key, value in {"version": 2, "hz": 100, "interval": 0.01, "relative": True, "cpus": 2,
+                   "dropped": svg_says(r"dropped ([0-9]+) samples")}.items():
     check(chart.get(key) == value, "%s is %r, not %r" % (key, chart.get(key), value))
 check(abs(chart["sampler_cpu_ns"] / 1e6 - svg_says(r">Sampler: ([0-9.]+)ms of CPU")) <= 0.0501,
       "sampler_cpu_ns %r is not the header's" % chart["sampler_cpu_ns"])

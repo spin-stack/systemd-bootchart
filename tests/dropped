@@ -1,0 +1,91 @@
+#! /bin/sh
+# The chart's "dropped N samples" and the JSON's "dropped" are the samples it was asked for and
+# did not take because a sample ran late: a sample that took e seconds at an interval I scraps
+# int(e / I) - 1 samples, never more than are left to take, and the header's Samples= is what is
+# left. Both charts here pass however long the sampler stalls: what each sample took is bounded
+# from below by how long the test held it and from above by the chart's own times.
+set -e
+. "${0%/*}/chart.sh"
+mkdir -p "$proc/1/task/1"
+printf 'pgpgin 0\npgpgout 0\n' > "$proc/vmstat"
+printf 'version 15\ntimestamp 0\ncpu0 0 0 0 0 0 0 1000 2000 3\n' > "$proc/schedstat"
+printf 'systemd\n' > "$proc/1/comm"
+printf '1 (systemd) S 0 0 0\n' > "$proc/1/stat"
+printf '0::/init.scope\n' > "$proc/1/cgroup"
+printf '5000000 0 1\n' > "$proc/1/schedstat"
+
+# of 10 samples at 50 ms the second waits 1 s, past the chart's end: it scraps the 8 left and is
+# the last sample. A sample 1 that stalls 0.5 s scraps the 9 left itself and no second
+# sample comes: the one waiting for it is then stopped, not taken for a sampler that stopped
+# reading /proc/schedstat. Either way, what is recorded and what is dropped make the 10 asked.
+gate "$proc"
+./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 20 -n 10 &
+sampler=$!
+sample
+release fifo
+(
+        exec 3> "$proc/schedstat"
+        sleep 1
+        cp "$d/schedstat" "$d/next"
+        mv "$d/next" "$proc/schedstat"
+        cat "$d/schedstat" >&3
+) &
+second=$!
+wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+[ ! -p "$proc/schedstat" ] || kill -KILL $second
+wait $second || :
+mv "$d/out" "$d/capped"
+mkdir "$d/out"
+
+# 1000 samples at 250 ms: the second waits 1125 ms, 4.5 intervals, so it scraps 3, and the third
+# waits 562.5 ms, 2.25 intervals, scraps 1 and ends the chart. The third's own time is at most
+# from just before the second goes on to the sampler's exit, read in /proc/uptime's hundredths.
+chart -r -f 4 -n 1000
+sleep 1.125
+before=$(cut -d" " -f1 /proc/uptime)
+sample
+kill -HUP $sampler
+sleep 0.5625
+release file
+wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+
+python3 - "$d/capped" "$d/out" "$before" "$(cut -d" " -f1 /proc/uptime)" <<'PY'
+import glob, json, re, sys
+errors = []
+def read(out):
+    chart = json.load(open(glob.glob(out + "/*.json")[0]))
+    svg = open(glob.glob(out + "/*.svg")[0]).read()
+    said = lambda pattern: int(re.search(pattern, svg).group(1))
+    dropped = said(r"dropped ([0-9]+) samples")
+    t = [s[0] for s in chart["samples"]]
+    recorded = said(r"recorded ([0-9]+) total")
+    if recorded != len(t):
+        errors.append("the title says recorded %d, the JSON has %d samples" % (recorded, len(t)))
+    if chart.get("dropped") != dropped:
+        errors.append("the JSON says dropped %r, the title %d" % (chart.get("dropped"), dropped))
+    return t, dropped, said(r"Samples=(-?[0-9]+)")
+
+t, dropped, left = read(sys.argv[1])
+if len(t) > 2 or len(t) + dropped != 10 or left != len(t):
+    errors.append("of 10 asked with the second held past the end, %d recorded and %d dropped, and "
+                  "Samples=%d: at most 2 recorded, the rest dropped, Samples= the recorded"
+                  % (len(t), dropped, left))
+
+t, dropped, left = read(sys.argv[2])
+if left != 1000 - dropped:
+    errors.append("the header says Samples=%d, 1000 asked less %d dropped" % (left, dropped))
+I = 0.25
+scrap = lambda took: max(0, int(took / I) - 1)
+if len(t) != 3:
+    errors.append("a chart ended by a HUP in its third sample has %d samples, not 3" % len(t))
+else:
+    took = [t[1] - t[0] + 0.0002, t[2] - t[1] + 0.0002, float(sys.argv[4]) - float(sys.argv[3]) + 0.02]
+    most = sum(scrap(e) for e in took)
+    least = scrap(1.125) + scrap(0.5625)
+    if not least <= dropped <= most:
+        errors.append("dropped %d samples; the held ones scrap at least %d, and the samples' times "
+                      "%s allow at most %d" % (dropped, least, ", ".join("%.3f" % e for e in took), most))
+for e in errors:
+    print("not ok - " + e)
+sys.exit(1 if errors else 0)
+PY

@@ -353,7 +353,7 @@ int main(int argc, char *argv[]) {
         char datestr[200];
         int pscount = 0;
         int n_cpus = 0;
-        int overrun = 0;
+        int dropped = 0;
         time_t t = 0;
         int r, samples;
         struct ps_struct *ps;
@@ -511,15 +511,14 @@ int main(int argc, char *argv[]) {
                 timeleft = interval - elapsed;
 
                 /*
-                 * check if we have not consumed our entire timeslice. If we
-                 * do, don't sleep and take a new sample right away.
-                 * we'll lose all the missed samples and overrun our total
-                 * time
+                 * A sample that took the whole interval or more is followed at once, and the
+                 * samples whose time it took are scrapped, never more than are left to take.
                  */
                 if (timeleft <= 0) {
-                        overrun++;
-                        /* calculate how many samples we lost and scrap them */
-                        arg_samples_len -= (int)(-timeleft / interval);
+                        int scrap = MIN((int)(-timeleft / interval), arg_samples_len - samples - 1);
+
+                        dropped += scrap;
+                        arg_samples_len -= scrap;
                         timeleft = 0;
                 }
 
@@ -565,7 +564,7 @@ int main(int argc, char *argv[]) {
 
         r = svg_do(of, strna(build), head, ps_first,
                    samples, pscount, n_cpus, graph_start,
-                   log_start, interval, overrun, sampler_cpu);
+                   log_start, interval, dropped, sampler_cpu);
 
         if (r < 0) {
                 log_error_errno(r, "Error generating svg file: %m");
@@ -584,7 +583,7 @@ int main(int argc, char *argv[]) {
                 return EXIT_FAILURE;
         }
 
-        r = json_do(json, head, ps_first, n_cpus, graph_start, interval, overrun, sampler_cpu);
+        r = json_do(json, head, ps_first, n_cpus, graph_start, interval, dropped, sampler_cpu);
         if (r < 0) {
                 log_error_errno(r, "Error writing %s: %m", json_file);
                 return EXIT_FAILURE;
@@ -624,10 +623,6 @@ int main(int argc, char *argv[]) {
                 free(old_sampledata);
         }
         free(sampledata);
-
-        /* don't complain when overrun once, happens most commonly on 1st sample */
-        if (overrun > 1)
-                log_warning("systemd-bootchart: sample time overrun %i times\n", overrun);
 
         return 0;
 }

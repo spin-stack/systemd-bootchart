@@ -179,7 +179,7 @@ static void svg_header(FILE *of, struct list_sample_data *head, double graph_sta
 
 static char* xml_comment_encode(const char* name);
 
-static int svg_title(FILE *of, const char *build, int pscount, double log_start, int overrun,
+static int svg_title(FILE *of, const char *build, int pscount, double log_start, int dropped,
                      int n_samples, double sampler_cpu) {
         _cleanup_free_ char *cmdline = NULL;
         _cleanup_free_ char *enc_cmdline = NULL;
@@ -266,7 +266,7 @@ static int svg_title(FILE *of, const char *build, int pscount, double log_start,
 
         fprintf(of, "</text>\n");
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"155\">Graph data: %.03f samples/sec, recorded %i total, dropped %i samples, %i processes, %i filtered</text>\n",
-                arg_hz, n_samples, overrun, pscount, pfiltered);
+                arg_hz, n_samples, dropped, pscount, pfiltered);
         /* The sampler runs on the CPUs it charts, and its time is time the boot did not get. */
         fprintf(of, "<text class=\"t2\" x=\"20\" y=\"170\">Sampler: %.01fms of CPU for %i samples, %.0fus a sample</text>\n",
                 to_ms(sampler_cpu), n_samples, n_samples > 0 ? sampler_cpu * 1000000.0 / n_samples : 0.0);
@@ -1265,7 +1265,7 @@ int svg_do(FILE *of,
            double graph_start,
            double log_start,
            double interval,
-           int overrun,
+           int dropped,
            double sampler_cpu) {
 
         struct ps_struct *ps;
@@ -1338,7 +1338,7 @@ int svg_do(FILE *of,
         fprintf(of, "</g>\n\n");
 
         fprintf(of, "<g transform=\"translate(10,  0)\">\n");
-        r = svg_title(of, build, pscount, log_start, overrun, n_samples, sampler_cpu);
+        r = svg_title(of, build, pscount, log_start, dropped, n_samples, sampler_cpu);
         fprintf(of, "</g>\n\n");
 
         if (r < 0)
