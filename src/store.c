@@ -650,7 +650,8 @@ int log_sample(DIR *proc,
         static int *pids = NULL;
         /* the time of the first sample that saw processes: as PID 1, the sampler starts before
          * /proc is mounted */
-        static double chart_start = 0;
+        static bool chart_started = false;
+        static double chart_start;
         static size_t pids_allocated = 0;
         int n_pids, i;
 
@@ -792,7 +793,7 @@ schedstat_next:
                          * in clock ticks since boot, says, and a start in the tick the chart
                          * began in counts as in it. A stat without one, as a --proc fixture's,
                          * is taken by when it was first read. */
-                        ps->born_in_chart = chart_start > 0 &&
+                        ps->born_in_chart = chart_started &&
                                 !(k == 2 && start + 1 <= chart_start * sysconf(_SC_CLK_TCK));
                         ps->start = start;
                         ps->schedstat = ps->comm = ps->io = ps->cgroup_fd = -1;
@@ -1013,8 +1014,10 @@ schedstat_next:
         }
 
         garbage_collect_dead_processes(ps_first);
-        if (ps_first->next_ps && chart_start == 0)
+        if (ps_first->next_ps && !chart_started) {
                 chart_start = sampledata->sampletime;
+                chart_started = true;
+        }
 
         return 0;
 }

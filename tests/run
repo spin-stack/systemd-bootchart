@@ -22,7 +22,7 @@ t() {
         fi
 }
 
-echo 1..7
+echo 1..8
 t ./systemd-bootchart -o "$d" -n 2 -r
 t ./systemd-bootchart -o "$d" -n 10 -r
 t ./systemd-bootchart -o "$d" -n 10 -r -p
@@ -50,6 +50,18 @@ PY
 }
 t hup
 
+# a chart whose file name is longer than PATH_MAX is not written under a shorter one
+long_path() {
+        local p="$d/long"
+        while [ ${#p} -lt 4020 ]; do
+                p="$p/0123456789012345678901234567890123456789"
+        done
+        p="$p/`printf %0$((4075 - ${#p} - 1))d 0`"
+        mkdir -p "$p" || return 1
+        ! ./systemd-bootchart -o "$p" -n 2 -r 2>/dev/null && [ -z "`ls -A "$p"`" ]
+}
+t long_path
+
 # Without -r the chart starts at the kernel's boot and grows with the
 # host's uptime: on a host up for days it never finishes. A CI runner
 # booted within the hour.
@@ -57,7 +69,7 @@ uptime=`cut -d. -f1 /proc/uptime`
 if [ "$uptime" -lt 3600 ]; then
         t ./systemd-bootchart -o "$d" -n 2
 else
-        echo "ok 7 # SKIP absolute times, the host has been up ${uptime}s"
+        echo "ok 8 # SKIP absolute times, the host has been up ${uptime}s"
 fi
 
 if [ $test_failures -ne 0 ]; then

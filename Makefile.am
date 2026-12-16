@@ -46,6 +46,7 @@ systemunitdir=$(rootprefix)/lib/systemd/system
 AM_CFLAGS = $(OUR_CFLAGS)
 AM_LDFLAGS = $(OUR_LDFLAGS)
 AM_CPPFLAGS = \
+	$(OUR_CPPFLAGS) \
 	-include $(top_builddir)/config.h \
 	-DPKGSYSCONFDIR=\"$(pkgsysconfdir)\" \
 	-DSYSTEM_CONFIG_UNIT_PATH=\"$(pkgsysconfdir)/system\" \
@@ -137,7 +138,6 @@ man/%.5: man/%.xml man/custom-man.xsl
 libutils_la_SOURCES = \
 	src/alloc-util.c \
 	src/alloc-util.h \
-	src/architecture.h \
 	src/attributes.h \
 	src/build.h \
 	src/conf-parser.c \

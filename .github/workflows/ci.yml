@@ -52,8 +52,9 @@ jobs:
       run: |
         ./autogen.sh
         ./configure --without-libsystemd --disable-man || { cat config.log; exit 1; }
-        make -j
-        make -j -k check || {
+        # a new warning fails the build; configure's own probes run without -Werror
+        make -j CFLAGS="$CFLAGS -Werror"
+        make -j -k check CFLAGS="$CFLAGS -Werror" || {
                 grep -l '^:test-result: \(FAIL\|ERROR\)' tests/*.trs | sed 's/trs$/log/' | xargs tail -n +1
                 exit 1
         }

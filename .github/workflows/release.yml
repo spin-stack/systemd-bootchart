@@ -44,8 +44,8 @@ jobs:
       run: |
         ./autogen.sh
         ./configure --prefix=/usr --sysconfdir=/etc --with-rootprefix=/usr --without-libsystemd --disable-man CFLAGS=-O2 || { cat config.log; exit 1; }
-        # libtool drops a plain -static from the link
-        make -j LDFLAGS=-all-static
+        # libtool drops a plain -static from the link; a new warning fails the build
+        make -j LDFLAGS=-all-static CFLAGS="-O2 -Werror"
         strip -o "$BIN" systemd-bootchart
 
     - name: Check it
