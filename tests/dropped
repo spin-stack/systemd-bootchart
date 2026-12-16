@@ -1,7 +1,9 @@
 #! /bin/sh
 # The chart's "dropped N samples" and the JSON's "dropped" are the samples it was asked for and
-# did not take, whatever made them late: asked less recorded. A sample held 4 intervals drops 3 or
-# more and the chart goes on; one held past the chart's end drops the rest, and no more than that.
+# did not take because a sample ran late: a sample that took e seconds at an interval I scraps
+# int(e / I) - 1 samples, never more than are left to take, and the header's Samples= is what is
+# left. Both charts here pass however long the sampler stalls: what each sample took is bounded
+# from below by how long the test held it and from above by the chart's own times.
 set -e
 . "${0%/*}/chart.sh"
 mkdir -p "$proc/1/task/1"
@@ -12,28 +14,65 @@ printf '1 (systemd) S 0 0 0\n' > "$proc/1/stat"
 printf '0::/init.scope\n' > "$proc/1/cgroup"
 printf '5000000 0 1\n' > "$proc/1/schedstat"
 
-# 60 samples of 50 ms: the second waits 200 ms, and the third waits 3.5 s, past the 2.85 s
-# left of the chart however long the rest of each sample took
-chart -r -f 20 -n 60
-sleep 0.2
+# the first sample of 10 at 50 ms waits 1 s, past the chart's end: it scraps the 9 left and is
+# the only sample, whatever it took
+gate "$proc"
+./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 20 -n 10 &
+sampler=$!
 sample
-sleep 3.5
+sleep 1
 release file
 wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+mv "$d/out" "$d/capped"
+mkdir "$d/out"
 
-python3 - "$d"/out/*.json "$d"/out/*.svg <<'PY'
-import json, re, sys
-chart = json.load(open(sys.argv[1]))
-svg = open(sys.argv[2]).read()
-recorded = int(re.search(r"recorded ([0-9]+) total", svg).group(1))
-dropped = int(re.search(r"dropped ([0-9]+) samples", svg).group(1))
+# 1000 samples at 250 ms: the second waits 1125 ms, 4.5 intervals, so it scraps 3, and the third
+# ends the chart. The third's own time is at most from just before the second goes on to the
+# sampler's exit, read in /proc/uptime's hundredths.
+chart -r -f 4 -n 1000
+sleep 1.125
+set -- $(cat /proc/uptime)
+before=$1
+sample
+kill -HUP $sampler
+release file
+wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+set -- $(cat /proc/uptime)
+
+python3 - "$d/capped" "$d/out" "$before" "$1" <<'PY'
+import glob, json, re, sys
 errors = []
-if recorded != 3:
-    errors.append("the chart recorded %d samples, not the 3 the test let it take" % recorded)
-if dropped != 60 - recorded:
-    errors.append("the title says dropped %d samples; 60 were asked and %d recorded" % (dropped, recorded))
-if chart.get("dropped") != dropped:
-    errors.append("the JSON says dropped %r, the title %d" % (chart.get("dropped"), dropped))
+def read(out):
+    chart = json.load(open(glob.glob(out + "/*.json")[0]))
+    svg = open(glob.glob(out + "/*.svg")[0]).read()
+    said = lambda pattern: int(re.search(pattern, svg).group(1))
+    dropped = said(r"dropped ([0-9]+) samples")
+    t = [s[0] for s in chart["samples"]]
+    recorded = said(r"recorded ([0-9]+) total")
+    if recorded != len(t):
+        errors.append("the title says recorded %d, the JSON has %d samples" % (recorded, len(t)))
+    if chart.get("dropped") != dropped:
+        errors.append("the JSON says dropped %r, the title %d" % (chart.get("dropped"), dropped))
+    return t, dropped, said(r"Samples=(-?[0-9]+)")
+
+t, dropped, left = read(sys.argv[1])
+if (len(t), dropped, left) != (1, 9, 1):
+    errors.append("a first sample held past the end of 10 gives 1 sample, 9 dropped and Samples=1, "
+                  "not %d, %d and Samples=%d" % (len(t), dropped, left))
+
+t, dropped, left = read(sys.argv[2])
+if left != 1000 - dropped:
+    errors.append("the header says Samples=%d, 1000 asked less %d dropped" % (left, dropped))
+I = 0.25
+scrap = lambda took: max(0, int(took / I) - 1)
+if len(t) != 3:
+    errors.append("a chart ended by a HUP in its third sample has %d samples, not 3" % len(t))
+else:
+    took = [t[1] - t[0] + 0.0002, t[2] - t[1] + 0.0002, float(sys.argv[4]) - float(sys.argv[3]) + 0.02]
+    most = sum(scrap(e) for e in took)
+    if not scrap(1.125) <= dropped <= most:
+        errors.append("dropped %d samples; the held one scraps at least %d, and the samples' times "
+                      "%s allow at most %d" % (dropped, scrap(1.125), ", ".join("%.3f" % e for e in took), most))
 for e in errors:
     print("not ok - " + e)
 sys.exit(1 if errors else 0)
