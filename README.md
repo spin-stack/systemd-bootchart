@@ -15,6 +15,24 @@ changed.
 
 An example: [the boot of machine v20261214.01](https://github.com/spin-stack/machine/blob/main/docs/releases/v20261214.01-bootchart.svg).
 
+The two charts below show one boot. An Ubuntu 24.04 container with one CPU boots systemd 255, and
+upstream e6852ff and this repository sample it side by side from the same instant, both with
+`-r -c -f 50 -n 75 -x 600`: 1.5 s at 50 samples a second. Each chart leaves out its header, which
+names the host.
+
+Upstream names the processes that systemd starts through `/dev/fd/8` "8", labels every unit
+"(null)", and averages disk writes over 250 ms:
+
+![The boot charted by upstream systemd-bootchart](docs/boot-upstream.png)
+
+This repository names them, labels their units, and adds pressure graphs, disk amounts per
+process, and a table by unit:
+
+![The same boot charted by this repository](docs/boot-this-repo.png)
+
+The two samplers take their samples at different moments, so each one misses a few processes that
+live less than 20 ms. Upstream caught four of systemd's generators, which this repository missed.
+
 ## Install
 
 ### Download a release binary
