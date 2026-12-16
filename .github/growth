@@ -31,6 +31,7 @@ RULES = [
     ("man/*", "docs", "code"),
     ("README.md", "docs", "code"),
     ("LICENSE.*", "docs", "code"),
+    ("docs/*", "docs", "code"),
     (".github/*", "ci", "code"),
     ("Makefile.am", "build", "code"),
     ("configure.ac", "build", "code"),
