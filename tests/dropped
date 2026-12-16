@@ -14,15 +14,26 @@ printf '1 (systemd) S 0 0 0\n' > "$proc/1/stat"
 printf '0::/init.scope\n' > "$proc/1/cgroup"
 printf '5000000 0 1\n' > "$proc/1/schedstat"
 
-# the first sample of 10 at 50 ms waits 1 s, past the chart's end: it scraps the 9 left and is
-# the only sample, whatever it took
+# of 10 samples at 50 ms the second waits 1 s, past the chart's end: it scraps the 8 left, so
+# the chart has 2 samples. A sample 1 that stalls 0.5 s scraps the 9 left itself and no second
+# sample comes: the one waiting for it is then stopped, not taken for a sampler that stopped
+# reading /proc/schedstat. Either way, what is recorded and what is dropped make the 10 asked.
 gate "$proc"
 ./systemd-bootchart --proc "$proc" -o "$d/out" -r -f 20 -n 10 &
 sampler=$!
 sample
-sleep 1
-release file
+release fifo
+(
+        exec 3> "$proc/schedstat"
+        sleep 1
+        cp "$d/schedstat" "$d/next"
+        mv "$d/next" "$proc/schedstat"
+        cat "$d/schedstat" >&3
+) &
+second=$!
 wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
+[ ! -p "$proc/schedstat" ] || kill -KILL $second
+wait $second || :
 mv "$d/out" "$d/capped"
 mkdir "$d/out"
 
@@ -55,9 +66,9 @@ def read(out):
     return t, dropped, said(r"Samples=(-?[0-9]+)")
 
 t, dropped, left = read(sys.argv[1])
-if (len(t), dropped, left) != (1, 9, 1):
-    errors.append("a first sample held past the end of 10 gives 1 sample, 9 dropped and Samples=1, "
-                  "not %d, %d and Samples=%d" % (len(t), dropped, left))
+if len(t) + dropped != 10 or left != len(t):
+    errors.append("of 10 asked, %d recorded and %d dropped, and Samples=%d: they must make 10, "
+                  "and Samples= be the recorded" % (len(t), dropped, left))
 
 t, dropped, left = read(sys.argv[2])
 if left != 1000 - dropped:
