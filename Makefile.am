@@ -98,6 +98,7 @@ EXTRA_DIST = \
 	tests/chart-start \
 	tests/schedstat \
 	tests/graphs \
+	tests/idle \
 	tests/orphans \
 	tests/late-sample \
 	tests/chart.sh \
@@ -232,6 +233,7 @@ TESTS = \
 	tests/chart-start \
 	tests/schedstat \
 	tests/graphs \
+	tests/idle \
 	tests/orphans \
 	tests/late-sample
 
