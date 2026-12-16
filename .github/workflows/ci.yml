@@ -63,3 +63,11 @@ jobs:
     - name: tests/run's own lines, and what a sample cost
       if: always()
       run: cat tests/run.log /proc/uptime tests/sample-cost.log
+
+    - name: ${{ format('Static release build ({0})', env.CC) }}
+      run: |
+        # release.yml's static link, with this job's compiler, so a link flag the static build
+        # cannot use (-pie, #113) fails here and not only at a release
+        make -s distclean
+        ./configure --without-libsystemd --disable-man CFLAGS=-O2
+        make -j LDFLAGS=-all-static CFLAGS="-O2 -Werror"
