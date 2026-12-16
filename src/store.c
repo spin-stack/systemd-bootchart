@@ -806,22 +806,23 @@ schedstat_next:
                          *
                          * these are used to paint the tree coherently later
                          * each parent has a LL of children, and a LL of siblings
+                         *
+                         * The first process recorded is the root, pid 1 when /proc lists it. Each
+                         * other hangs from its parent if recorded before it, else from the root.
                          */
-                        if (pid != 1) {
-                                /* nothing to do for init atm */
-
+                        if (ps != ps_first->next_ps) {
                                 /* kthreadd has ppid=0, which breaks our tree ordering */
                                 if (ps->ppid == 0)
                                         ps->ppid = 1;
 
-                                parent = ps_first;
-                                while ((parent->next_ps && parent->pid != ps->ppid))
+                                parent = ps_first->next_ps;
+                                while (parent->next_ps != ps && parent->pid != ps->ppid)
                                         parent = parent->next_ps;
 
                                 if (parent->pid != ps->ppid) {
                                         /* orphan */
-                                        ps->ppid = 1;
                                         parent = ps_first->next_ps;
+                                        ps->ppid = parent->pid;
                                 }
 
                                 ps->parent = parent;
