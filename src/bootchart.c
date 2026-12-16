@@ -341,6 +341,8 @@ int main(int argc, char *argv[]) {
         static struct list_sample_data *sampledata;
         _cleanup_closedir_ DIR *proc = NULL;
         _cleanup_free_ char *build = NULL;
+        _cleanup_free_ char *output_file = NULL;
+        _cleanup_free_ char *json_file = NULL;
         _cleanup_fclose_ FILE *of = NULL;
         _cleanup_fclose_ FILE *json = NULL;
         int schfd;
@@ -348,8 +350,6 @@ int main(int argc, char *argv[]) {
         double graph_start;
         double log_start;
         double interval;
-        char output_file[PATH_MAX];
-        char json_file[PATH_MAX];
         char datestr[200];
         int pscount = 0;
         int n_cpus = 0;
@@ -551,7 +551,10 @@ int main(int argc, char *argv[]) {
                 r = strftime(datestr, sizeof(datestr), "%Y%m%d-%H%M", localtime(&t));
                 assert_se(r > 0);
 
-                snprintf(output_file, PATH_MAX, "%s/bootchart-%s.svg", arg_output_path, datestr);
+                if (asprintf(&output_file, "%s/bootchart-%s.svg", arg_output_path, datestr) < 0) {
+                        log_oom();
+                        return EXIT_FAILURE;
+                }
                 of = fopen(output_file, "we");
         }
 
@@ -571,7 +574,10 @@ int main(int argc, char *argv[]) {
 
         log_info("systemd-bootchart wrote %s\n", output_file);
 
-        snprintf(json_file, PATH_MAX, "%s/bootchart-%s.json", arg_output_path, datestr);
+        if (asprintf(&json_file, "%s/bootchart-%s.json", arg_output_path, datestr) < 0) {
+                log_oom();
+                return EXIT_FAILURE;
+        }
         json = fopen(json_file, "we");
         if (!json) {
                 log_error("Error opening output file '%s': %m\n", json_file);
