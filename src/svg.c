@@ -30,7 +30,6 @@
 #include <unistd.h>
 
 #include "alloc-util.h"
-#include "architecture.h"
 #include "bootchart.h"
 #include "fd-util.h"
 #include "fileio.h"
@@ -43,6 +42,15 @@
 #include "svg.h"
 #include "time-util.h"
 #include "utf8.h"
+
+/* the /proc/cpuinfo field that names the CPU */
+#if defined(__powerpc__) || defined(__hppa__) || defined(__sparc__)
+#  define PROC_CPUINFO_MODEL "cpu"
+#elif defined(__mips__)
+#  define PROC_CPUINFO_MODEL "cpu model"
+#else
+#  define PROC_CPUINFO_MODEL "model name"
+#endif
 
 #define time_to_graph(t) ((t) * arg_scale_x)
 #define ps_to_graph(n) ((n) * arg_scale_y)
