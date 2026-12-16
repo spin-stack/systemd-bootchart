@@ -136,8 +136,10 @@ and memory. `src/json.c` documents its layout.
 
 The kernel needs `CONFIG_SCHEDSTATS`. `CONFIG_TASK_IO_ACCOUNTING` adds each process's disk reads
 and writes. Without it, the chart says that it does not know them, and the JSON writes them as
-`null`. `CONFIG_PSI` adds the pressure graphs. Without it, or with `psi=0` on the kernel command
-line, the chart has no pressure graphs.
+`null`. So it does for one process whose io cannot be read, as another user's when the chart does
+not run as root, and the chart gives no disk sum for that process's unit. `CONFIG_PSI` adds the
+pressure graphs. Without it, or with `psi=0` on the kernel command line, the chart has no pressure
+graphs.
 
 ## Differences from upstream systemd-bootchart
 

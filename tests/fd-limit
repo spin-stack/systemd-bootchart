@@ -103,7 +103,7 @@ reuse() {
 # from the next sample on, P's schedstat is kept. In between, while the sampler is stopped, P's pid
 # goes to a newcomer that wrote 8 MB. The schedstat opened next reads the newcomer and cannot fail
 # with ESRCH: only the start in its stat says it is another process, which the chart shows apart,
-# with its own io (#75).
+# with its own io (#75), and P's, never read, as unknown (#84).
 cp -a "$proc" "$d/proc128-moved"
 rm "$d"/proc128-moved/1???/io
 printf "read_bytes: 0\nwrite_bytes: 0\n" > "$d/proc128-moved/900/io"
@@ -154,7 +154,7 @@ for path, pss in ((sys.argv[1], 0), (sys.argv[2], 100), (sys.argv[3], 0), (sys.a
             continue
         if pid == P and path == sys.argv[5]:
             if sorted((p["name"], p["cpu_ns"], p["write_bytes"], drawn[pid]) for p in rows) != \
-                    [("newcomer", 9000000, 8388608, 2), ("worker%d" % P, 0, 0, 2)]:
+                    [("newcomer", 9000000, 8388608, 2), ("worker%d" % P, 0, None, 2)]:
                 bad.append("%d and the newcomer that took its pid: %r, drawn %d" % (P, rows, drawn[pid]))
             continue
         if seen[pid] != 1 or drawn[pid] != 1:
