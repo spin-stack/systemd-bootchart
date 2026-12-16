@@ -96,7 +96,8 @@ chart() { # case out args...: the settings the chart's header names
         mkdir -p "$out"
         mv "$proc/schedstat" "$d/schedstat"
         mkfifo "$proc/schedstat"
-        timeout 30 ./systemd-bootchart --proc "$proc" "$@" > "$d/log" 2>&1 &
+        # The HUP goes to timeout, which with --foreground passes it on alone, with no SIGCONT (#61).
+        timeout --foreground 30 ./systemd-bootchart --proc "$proc" "$@" > "$d/log" 2>&1 &
         sampler=$!
         # The chart is its first sample, which waits at /proc/schedstat for the HUP that ends it.
         # At 0.01 Hz no sample is late, so none is scrapped from Samples=.
