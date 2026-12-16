@@ -502,15 +502,16 @@ double ps_wait_ns(const struct ps_struct *ps) {
         return since(ps->last->waittime, ps_counted_from(ps)->waittime);
 }
 
-/* What the process read and wrote while the chart ran, or false, with both 0, when its
- * /proc/PID/io was never read: on a kernel without CONFIG_TASK_IO_ACCOUNTING, or as another
- * user's to a sampler that is not root. What it did is then unknown, not zero. */
-bool ps_io(const struct ps_struct *ps, uint64_t *read_bytes, uint64_t *write_bytes) {
-        const struct ps_sched_struct *from = ps_counted_from(ps);
+uint64_t ps_read_bytes(const struct ps_struct *ps) {
+        uint64_t last = ps->last->read_bytes, from = ps_counted_from(ps)->read_bytes;
 
-        *read_bytes = ps->last->read_bytes > from->read_bytes ? ps->last->read_bytes - from->read_bytes : 0;
-        *write_bytes = ps->last->write_bytes > from->write_bytes ? ps->last->write_bytes - from->write_bytes : 0;
-        return ps->io_read;
+        return last > from ? last - from : 0;
+}
+
+uint64_t ps_write_bytes(const struct ps_struct *ps) {
+        uint64_t last = ps->last->write_bytes, from = ps_counted_from(ps)->write_bytes;
+
+        return last > from ? last - from : 0;
 }
 
 static void garbage_collect_dead_processes(struct ps_struct *ps_first) {

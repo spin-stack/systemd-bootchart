@@ -84,7 +84,6 @@ int json_do(FILE *of,
 
         struct list_sample_data *s;
         struct ps_struct *ps;
-        uint64_t read_bytes, write_bytes;
         const char *sep;
 
         fprintf(of, "{\"version\": 1, \"hz\": %g, \"interval\": %g, \"overrun\": %d, \"relative\": %s, \"cpus\": %d, \"sampler_cpu_ns\": %.0f,\n",
@@ -127,9 +126,9 @@ int json_do(FILE *of,
                         ps->last->sampledata->sampletime - graph_start,
                         ps_cpu_ns(ps),
                         ps_wait_ns(ps));
-                if (ps_io(ps, &read_bytes, &write_bytes))
+                if (ps->io_read)
                         fprintf(of, "\"read_bytes\": %" PRIu64 ", \"write_bytes\": %" PRIu64 ", ",
-                                read_bytes, write_bytes);
+                                ps_read_bytes(ps), ps_write_bytes(ps));
                 else
                         fputs("\"read_bytes\": null, \"write_bytes\": null, ", of);
                 fprintf(of, "\"pss_max_kb\": %d}", ps->pss_max);
