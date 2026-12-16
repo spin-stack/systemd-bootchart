@@ -31,16 +31,14 @@ mkdir "$d/out"
 # from just before the second goes on to the sampler's exit, read in /proc/uptime's hundredths.
 chart -r -f 4 -n 1000
 sleep 1.125
-set -- $(cat /proc/uptime)
-before=$1
+before=$(cut -d" " -f1 /proc/uptime)
 sample
 kill -HUP $sampler
 sleep 0.5625
 release file
 wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
-set -- $(cat /proc/uptime)
 
-python3 - "$d/capped" "$d/out" "$before" "$1" <<'PY'
+python3 - "$d/capped" "$d/out" "$before" "$(cut -d" " -f1 /proc/uptime)" <<'PY'
 import glob, json, re, sys
 errors = []
 def read(out):
