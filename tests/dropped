@@ -27,14 +27,15 @@ mv "$d/out" "$d/capped"
 mkdir "$d/out"
 
 # 1000 samples at 250 ms: the second waits 1125 ms, 4.5 intervals, so it scraps 3, and the third
-# ends the chart. The third's own time is at most from just before the second goes on to the
-# sampler's exit, read in /proc/uptime's hundredths.
+# waits 562.5 ms, 2.25 intervals, scraps 1 and ends the chart. The third's own time is at most
+# from just before the second goes on to the sampler's exit, read in /proc/uptime's hundredths.
 chart -r -f 4 -n 1000
 sleep 1.125
 set -- $(cat /proc/uptime)
 before=$1
 sample
 kill -HUP $sampler
+sleep 0.5625
 release file
 wait $sampler || { echo "not ok - the sampler exited with $?"; exit 1; }
 set -- $(cat /proc/uptime)
@@ -70,9 +71,10 @@ if len(t) != 3:
 else:
     took = [t[1] - t[0] + 0.0002, t[2] - t[1] + 0.0002, float(sys.argv[4]) - float(sys.argv[3]) + 0.02]
     most = sum(scrap(e) for e in took)
-    if not scrap(1.125) <= dropped <= most:
-        errors.append("dropped %d samples; the held one scraps at least %d, and the samples' times "
-                      "%s allow at most %d" % (dropped, scrap(1.125), ", ".join("%.3f" % e for e in took), most))
+    least = scrap(1.125) + scrap(0.5625)
+    if not least <= dropped <= most:
+        errors.append("dropped %d samples; the held ones scrap at least %d, and the samples' times "
+                      "%s allow at most %d" % (dropped, least, ", ".join("%.3f" % e for e in took), most))
 for e in errors:
     print("not ok - " + e)
 sys.exit(1 if errors else 0)
